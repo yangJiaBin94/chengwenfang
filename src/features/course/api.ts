@@ -32,7 +32,43 @@ export type CourseMediaAsset = {
   url: string;
   publicPath?: string | null;
   sequenceNo?: number;
+  kind?: string;
 };
+
+/** 文章产出轨生成配图（与热点 /images 响应同形）。 */
+export type GeneratedImageData = {
+  id: string;
+  articleId?: string;
+  kind?: string;
+  sequenceNo?: number | null;
+  publicUrl?: string;
+  fileId?: string;
+  width?: number;
+  height?: number;
+  prompt?: string;
+};
+
+/**
+ * 配图展示名：封面 / 插图 N（不展示资源 id）。
+ *
+ * @param kind 用途；cover 为封面
+ * @param sequenceNo 插图序号；空则用 index+1
+ * @param index 列表下标兜底
+ */
+export function courseImageDisplayLabel(
+  kind?: string | null,
+  sequenceNo?: number | null,
+  index = 0,
+): string {
+  if ((kind || "").toLowerCase() === "cover") {
+    return "封面图";
+  }
+  const number =
+    sequenceNo != null && Number.isFinite(sequenceNo) && sequenceNo > 0
+      ? sequenceNo
+      : index + 1;
+  return `插图 ${number}`;
+}
 
 export type CourseContentData = {
   courseId: string;
@@ -792,6 +828,71 @@ export async function loadArticleVersions(
     reason: version.reason || "",
     audit: version.audit ?? { score: 0, passed: 0, warnings: 0, failed: 0 },
   }));
+}
+
+/**
+ * 按产出版本列出正文引用的生成配图；versionNo 空则返回该产出下全量生成图。
+ *
+ * @param articleId  文章/产出 id
+ * @param documentId 统一文档 id；空则用 articleId
+ * @param versionNo  指定版本号
+ */
+export async function listCourseArticleImages(
+  articleId: string,
+  documentId?: string | null,
+  versionNo?: number | null,
+) {
+  const path = articlesOrDocumentsPath(articleId, documentId, "/images");
+  const query =
+    versionNo != null && Number.isFinite(versionNo) && versionNo > 0
+      ? `?versionNo=${encodeURIComponent(String(versionNo))}`
+      : "";
+  return readPayload<GeneratedImageData[]>(
+    await apiFetch(`${path}${query}`, { cache: "no-store" }),
+  );
+}
+
+/**
+ * 优先按公众号当前版本拉配图；尚无公众号产出时才回退课程原稿当前版本。
+ * 必须带有效 versionNo，避免无版本时回落成全量图库。
+ */
+export async function loadCourseVersionScopedImages(input: {
+  articleArticleId: string | null;
+  articleDocumentId: string | null;
+  draftArticleId: string | null;
+  draftDocumentId: string | null;
+  articleVersionNo?: number | null;
+  draftVersionNo?: number | null;
+}): Promise<GeneratedImageData[]> {
+  const hasArticleVersion =
+    input.articleVersionNo != null &&
+    Number.isFinite(input.articleVersionNo) &&
+    input.articleVersionNo > 0;
+  const hasDraftVersion =
+    input.draftVersionNo != null &&
+    Number.isFinite(input.draftVersionNo) &&
+    input.draftVersionNo > 0;
+  if (input.articleArticleId) {
+    if (!hasArticleVersion) {
+      return [];
+    }
+    return listCourseArticleImages(
+      input.articleArticleId,
+      input.articleDocumentId,
+      input.articleVersionNo,
+    );
+  }
+  if (input.draftArticleId) {
+    if (!hasDraftVersion) {
+      return [];
+    }
+    return listCourseArticleImages(
+      input.draftArticleId,
+      input.draftDocumentId,
+      input.draftVersionNo,
+    );
+  }
+  return [];
 }
 
 /** Restore a historical snapshot as a new current version. */

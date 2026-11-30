@@ -6,7 +6,6 @@ import {
 } from "../../features/settings/api";
 import { loadWechatMpSettings } from "../../features/settings/api";
 import {
-  loadArticleVersions,
   loadHumanReview,
   loadCourseContent,
   loadChengwenfangData,
@@ -289,7 +288,8 @@ export function useChengwenfangPart8(s: Record<string, any>) {
     toggleCourseGroup,
     updateCourseContent,
     resetCourseContent,
-    restoreCourseVersion
+    restoreCourseVersion,
+    refreshCourseVersionImages,
   } = s;
   async function applyRepairResult(article: ArticleData) {
     // The backend already committed the repair; only synchronize React state and version history.
@@ -306,12 +306,7 @@ export function useChengwenfangPart8(s: Record<string, any>) {
           : course,
       ),
     }));
-    setArticleVersions(
-      await loadArticleVersions(
-        article.id,
-        preferCourseDocumentId(article.documentId, article.id),
-      ),
-    );
+    await refreshCourseVersionImages();
     setHumanReviews((current) => {
       const next = { ...current };
       delete next[selectedCourse.id];

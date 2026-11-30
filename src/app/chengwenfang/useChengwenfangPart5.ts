@@ -9,6 +9,8 @@ import {
   loadArticleVersions,
   loadHumanReview,
   loadCourseContent,
+  loadCourseVersionScopedImages,
+  courseImageDisplayLabel,
   loadChengwenfangData,
   syncLearningContent,
   migrateLegacyBrowserContent,
@@ -93,10 +95,8 @@ import {
   type TabKey,
   type ChengwenfangData,
   imageCountLabels,
-  imageNameFromSrc,
   preferCourseDocumentId,
   extractIllustrationPrompts,
-  extractMarkdownImages,
   uniqueImages,
   wordCountLabels,
 } from "../../features/course/model";
@@ -204,6 +204,7 @@ export function useChengwenfangPart5(s: Record<string, any>) {
     setLoadState,
     chengwenfangRefreshKey,
     setChengwenfangRefreshKey,
+    lastCourseImagesVersionRef,
     courseContent,
     setCourseContent,
     articleVersions,
@@ -309,6 +310,11 @@ export function useChengwenfangPart5(s: Record<string, any>) {
   useEffect(() => {
     let cancelled = false;
     if (!selectedCourse.id) {
+      lastCourseImagesVersionRef.current = {
+        courseId: "",
+        articleVersionNo: 0,
+        draftVersionNo: 0,
+      };
       setCourseContent({
         draft: "",
         article: "",
@@ -324,9 +330,15 @@ export function useChengwenfangPart5(s: Record<string, any>) {
       return;
     }
 
-    /** Load content and version history for the currently selected course. */
-    async function loadSelectedCourseContent() {
-      // Load content and version history together so tabs switch to one consistent snapshot.
+    const courseId = selectedCourse.id;
+    const switchingCourse =
+      lastCourseImagesVersionRef.current.courseId !== courseId;
+    if (switchingCourse) {
+      lastCourseImagesVersionRef.current = {
+        courseId,
+        articleVersionNo: 0,
+        draftVersionNo: 0,
+      };
       setCourseContent({
         draft: "",
         article: "",
@@ -337,7 +349,17 @@ export function useChengwenfangPart5(s: Record<string, any>) {
         images: [],
         loading: true,
       });
-      const content = await loadCourseContent(selectedCourse.id, selectedThemeId);
+    } else {
+      // 同课刷新保留正文，避免闪空；也避免与 refresh 并发时写到空壳上
+      setCourseContent((current) => ({ ...current, loading: true }));
+    }
+    setArticleVersions([]);
+    setDraftArticleVersions([]);
+
+    /** Load content and version history for the currently selected course. */
+    async function loadSelectedCourseContent() {
+      const content = await loadCourseContent(courseId, selectedThemeId);
+      if (cancelled) return;
       const articleDocumentId = preferCourseDocumentId(
         content.articleDocumentId,
         content.articleArticleId,
@@ -354,38 +376,77 @@ export function useChengwenfangPart5(s: Record<string, any>) {
           ? loadArticleVersions(content.draftArticleId, draftDocumentId)
           : [],
       ]);
+      if (cancelled) return;
+      // 配套图片只跟当前文章版本：有公众号则只看公众号最新版引用
+      const articleVersionNo = versions[0]?.versionNo ?? 0;
+      const draftVersionNo = draftVersions[0]?.versionNo ?? 0;
+      const versionImages = await loadCourseVersionScopedImages({
+        articleArticleId: content.articleArticleId,
+        articleDocumentId,
+        draftArticleId: content.draftArticleId,
+        draftDocumentId,
+        articleVersionNo: articleVersionNo || null,
+        draftVersionNo: draftVersionNo || null,
+      });
       const review = content.articleArticleId
         ? await loadHumanReview(content.articleArticleId, articleDocumentId)
         : null;
-      if (!cancelled) {
-        setCourseContent({
+      if (cancelled) return;
+      const mappedImages = versionImages.map((image, index) => ({
+        name: courseImageDisplayLabel(image.kind, image.sequenceNo, index),
+        path: image.publicUrl || `/api/images/${image.id}`,
+        articleId: courseId,
+        articleTitle: selectedCourse.title,
+        articlePath: "",
+        kind: image.kind,
+        sequenceNo: image.sequenceNo ?? undefined,
+      }));
+      setCourseContent((current) => {
+        const known = lastCourseImagesVersionRef.current;
+        if (known.courseId !== courseId) {
+          return current;
+        }
+        // 水位更高说明 refresh 已写入更新版本的图（含空列表），保留之
+        const preferExistingImages = content.articleArticleId
+          ? articleVersionNo > 0 && known.articleVersionNo > articleVersionNo
+          : draftVersionNo > 0 && known.draftVersionNo > draftVersionNo;
+        if (!preferExistingImages) {
+          lastCourseImagesVersionRef.current = {
+            courseId,
+            articleVersionNo,
+            draftVersionNo,
+          };
+        }
+        return {
           draft: content.draft,
           article: content.article,
           draftArticleId: content.draftArticleId,
           articleArticleId: content.articleArticleId,
           draftDocumentId,
           articleDocumentId,
-          images: (content.images ?? []).map((image) => ({
-            name: image.name,
-            path: image.url || image.path,
-            articleId: selectedCourse.id,
-            articleTitle: selectedCourse.title,
-            articlePath: "",
-          })),
+          images: preferExistingImages ? current.images : mappedImages,
           loading: false,
-        });
-        setArticleVersions(versions);
-        setDraftArticleVersions(draftVersions);
-        setHumanReviews((current) => {
-          const next = { ...current };
-          if (review) {
-            next[selectedCourse.id] = review;
-          } else {
-            delete next[selectedCourse.id];
-          }
-          return next;
-        });
-      }
+        };
+      });
+      setArticleVersions((current) => {
+        const incoming = versions[0]?.versionNo ?? 0;
+        const existing = current[0]?.versionNo ?? 0;
+        return incoming >= existing ? versions : current;
+      });
+      setDraftArticleVersions((current) => {
+        const incoming = draftVersions[0]?.versionNo ?? 0;
+        const existing = current[0]?.versionNo ?? 0;
+        return incoming >= existing ? draftVersions : current;
+      });
+      setHumanReviews((current) => {
+        const next = { ...current };
+        if (review) {
+          next[courseId] = review;
+        } else {
+          delete next[courseId];
+        }
+        return next;
+      });
     }
 
     loadSelectedCourseContent().catch(() => {
@@ -401,42 +462,19 @@ export function useChengwenfangPart5(s: Record<string, any>) {
   }, [selectedCourse.id, selectedThemeId, chengwenfangRefreshKey, routeCourseId]);
 
   const syncedImages = useMemo(() => {
-    const fromContent =
-      courseContent.images?.map((asset) => ({
+    // 仅展示当前版本接口返回的图，不再合并课级全量媒资或其他版本残留
+    return uniqueImages(
+      (courseContent.images ?? []).map((asset, index) => ({
         src: asset.path,
         alt: asset.name,
+        label:
+          asset.name ||
+          courseImageDisplayLabel(asset.kind, asset.sequenceNo, index),
+        kind: asset.kind,
         source: "配套图片" as const,
-      })) ?? [];
-    const assetImages =
-      selectedCourse.imageAssets?.map((asset) => ({
-        src: asset.path,
-        alt: asset.name,
-        source: "配套图片" as const,
-      })) ?? [];
-    const legacyCourseImages =
-      selectedCourse.imagePublicPaths?.map((src) => ({
-        src,
-        alt: imageNameFromSrc(src),
-        source: "配套图片" as const,
-      })) ?? [];
-    const courseImages = fromContent.length
-      ? fromContent
-      : assetImages.length
-        ? assetImages
-        : legacyCourseImages;
-
-    return uniqueImages([
-      ...courseImages,
-      ...extractMarkdownImages(courseContent.draft, "课程原稿"),
-      ...extractMarkdownImages(courseContent.article, "公众号文章"),
-    ]);
-  }, [
-    courseContent.article,
-    courseContent.draft,
-    courseContent.images,
-    selectedCourse.imageAssets,
-    selectedCourse.imagePublicPaths,
-  ]);
+      })),
+    );
+  }, [courseContent.images]);
 
 
   /** Show temporary task feedback for production actions not implemented yet. */

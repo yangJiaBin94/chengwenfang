@@ -197,6 +197,15 @@ export function useChengwenfangPart0() {
   const dialogResolver = useRef<
     ((result: boolean | string | null) => void) | null
   >(null);
+  /**
+   * 最近一次写入配套图时对应的课程与 versionNo。
+   * 整课加载与 refresh 并发时，避免较低版本的图盖掉较新结果。
+   */
+  const lastCourseImagesVersionRef = useRef<{
+    courseId: string;
+    articleVersionNo: number;
+    draftVersionNo: number;
+  }>({ courseId: "", articleVersionNo: 0, draftVersionNo: 0 });
   const [generationJobs, setGenerationJobs] = useState<JobData[]>([]);
   const [selectedGenerationJobId, setSelectedGenerationJobId] = useState<
     string | null
@@ -510,6 +519,7 @@ export function useChengwenfangPart0() {
     setHomeJobTitleByEntityId,
     homeRecentTasks,
     setHomeRecentTasks,
-    refreshCourseSystemThemes
+    refreshCourseSystemThemes,
+    lastCourseImagesVersionRef,
   };
 }

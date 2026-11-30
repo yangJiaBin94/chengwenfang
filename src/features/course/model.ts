@@ -88,6 +88,9 @@ export type SyncedImage = {
   src: string;
   alt: string;
   source: "课程原稿" | "公众号文章" | "配套图片";
+  /** 友好展示名（封面图 / 插图 N）；优先于 alt / 路径文件名。 */
+  label?: string;
+  kind?: string;
 };
 
 /** Structured image metadata imported with a course. */
@@ -97,6 +100,8 @@ export type ImageAsset = {
   articleId: string;
   articleTitle: string;
   articlePath: string;
+  kind?: string;
+  sequenceNo?: number;
 };
 
 /** Complete dashboard payload returned by the backend. */
