@@ -2,7 +2,6 @@
 import { Image, Sparkles, Trash2 } from "lucide-react";
 import { withAuthQuery } from "../../../shared/api/http";
 import { EditableMarkdown } from "./courseEditorUi";
-import { imageNameFromSrc } from "../model";
 
 export function TabContentPreviews(props: any) {
   const {
@@ -96,8 +95,7 @@ export function TabContentPreviews(props: any) {
                 {index === 0 ? <Sparkles size={28} /> : <Image size={26} />}
               </div>
             )}
-            <strong>{imageNameFromSrc(image.src) || image.alt}</strong>
-            <small>{image.src.split(/[?#]/)[0]}</small>
+            <strong>{image.label || image.alt || "插图"}</strong>
             {images.length > 0 && image.src.startsWith("/api/images/") && (
               <button
                 className="image-delete-button"

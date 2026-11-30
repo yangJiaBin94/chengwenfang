@@ -9,6 +9,8 @@ import {
   loadArticleVersions,
   loadHumanReview,
   loadCourseContent,
+  loadCourseVersionScopedImages,
+  courseImageDisplayLabel,
   loadChengwenfangData,
   syncLearningContent,
   migrateLegacyBrowserContent,
@@ -93,10 +95,8 @@ import {
   type TabKey,
   type ChengwenfangData,
   imageCountLabels,
-  imageNameFromSrc,
   preferCourseDocumentId,
   extractIllustrationPrompts,
-  extractMarkdownImages,
   uniqueImages,
   wordCountLabels,
 } from "../../features/course/model";
@@ -206,6 +206,7 @@ export function useChengwenfangPart7(s: Record<string, any>) {
     setChengwenfangRefreshKey,
     courseContent,
     setCourseContent,
+    lastCourseImagesVersionRef,
     articleVersions,
     setArticleVersions,
     draftArticleVersions,
@@ -284,6 +285,10 @@ export function useChengwenfangPart7(s: Record<string, any>) {
     runCourseContentGeneration,
     openMdniceTask
   } = s;
+  /** 配套图刷新序号 + 当前课 id，避免连点/切课后的过期写回。 */
+  const imageRefreshSeqRef = useRef(0);
+  const selectedCourseIdRef = useRef(selectedCourse.id);
+  selectedCourseIdRef.current = selectedCourse.id;
   async function runImageTask() {
     if (!courseContent.articleArticleId) {
       setTaskMessage("当前课程没有可关联的公众号文章。");
@@ -329,7 +334,9 @@ export function useChengwenfangPart7(s: Record<string, any>) {
               `第 ${index + 1}/${prompts.length} 张：${event.message}`,
             ),
         );
-        const markdownImage = `![插图 ${index + 1}](${image.publicUrl})`;
+        const markdownImage = `![${
+          index === 0 ? "封面图" : `插图 ${index + 1}`
+        }](${image.publicUrl})`;
         workingDraft = workingDraft.replace(
           source.marker,
           `${source.marker}\n\n${markdownImage}`,
@@ -375,6 +382,7 @@ export function useChengwenfangPart7(s: Record<string, any>) {
         draft: workingDraft,
         article: workingArticle,
       }));
+      await refreshCourseVersionImages();
       setTaskMessage(
         `已生成 ${prompts.length} 张配图，并同步到课程原稿和公众号文章。`,
       );
@@ -402,33 +410,41 @@ export function useChengwenfangPart7(s: Record<string, any>) {
     setTaskRunning(true);
     setTaskMessage("正在删除图片及文章引用。");
     try {
-      await deleteGeneratedImage(decodeURIComponent(match[1]));
+      const deletedId = decodeURIComponent(match[1]);
+      await deleteGeneratedImage(deletedId);
       const [refreshed, content] = await Promise.all([
         loadChengwenfangData<ChengwenfangData>(selectedThemeId),
         loadCourseContent(selectedCourse.id, selectedThemeId),
       ]);
+      const articleDocumentId = preferCourseDocumentId(
+        content.articleDocumentId,
+        content.articleArticleId,
+      );
+      const draftDocumentId = preferCourseDocumentId(
+        content.draftDocumentId,
+        content.draftArticleId,
+      );
       setData(refreshed);
-      setCourseContent({
+      // 先从列表去掉已删图，刷新失败时也不会继续展示幽灵图
+      setCourseContent((current) => ({
+        ...current,
         draft: content.draft,
         article: content.article,
         draftArticleId: content.draftArticleId,
         articleArticleId: content.articleArticleId,
-        draftDocumentId: preferCourseDocumentId(
-          content.draftDocumentId,
-          content.draftArticleId,
-        ),
-        articleDocumentId: preferCourseDocumentId(
-          content.articleDocumentId,
-          content.articleArticleId,
-        ),
-        images: (content.images ?? []).map((image) => ({
-          name: image.name,
-          path: image.url || image.path,
-          articleId: selectedCourse.id,
-          articleTitle: selectedCourse.title,
-          articlePath: "",
-        })),
+        draftDocumentId,
+        articleDocumentId,
+        images: (current.images ?? []).filter((image) => {
+          const path = image.path.split(/[?#]/)[0];
+          return path !== `/api/images/${deletedId}`;
+        }),
         loading: false,
+      }));
+      await refreshCourseVersionImages({
+        articleArticleId: content.articleArticleId,
+        articleDocumentId,
+        draftArticleId: content.draftArticleId,
+        draftDocumentId,
       });
       setTaskMessage("图片及文章引用已删除。");
     } catch (error) {
@@ -452,6 +468,85 @@ export function useChengwenfangPart7(s: Record<string, any>) {
       [series]: !(current[series] ?? series !== selectedCourse.series),
     }));
   }
+
+  /**
+   * 按当前公众号/原稿最新版本重拉配套图，并同步两套版本列表。
+   *
+   * @param override 可选；删除后刚 reload 的指针，避免仍读旧闭包
+   */
+  async function refreshCourseVersionImages(override?: {
+    articleArticleId?: string | null;
+    articleDocumentId?: string | null;
+    draftArticleId?: string | null;
+    draftDocumentId?: string | null;
+  }) {
+    const courseId = selectedCourse.id;
+    const courseTitle = selectedCourse.title;
+    const seq = ++imageRefreshSeqRef.current;
+    const articleArticleId =
+      override?.articleArticleId ?? courseContent.articleArticleId;
+    const draftArticleId =
+      override?.draftArticleId ?? courseContent.draftArticleId;
+    const articleDocumentId =
+      override?.articleDocumentId ??
+      preferCourseDocumentId(
+        courseContent.articleDocumentId,
+        articleArticleId,
+      );
+    const draftDocumentId =
+      override?.draftDocumentId ??
+      preferCourseDocumentId(courseContent.draftDocumentId, draftArticleId);
+    const [versions, draftVersions] = await Promise.all([
+      articleArticleId
+        ? loadArticleVersions(articleArticleId, articleDocumentId)
+        : [],
+      draftArticleId
+        ? loadArticleVersions(draftArticleId, draftDocumentId)
+        : [],
+    ]);
+    if (
+      imageRefreshSeqRef.current !== seq ||
+      selectedCourseIdRef.current !== courseId
+    ) {
+      return { versions: [], draftVersions: [], images: [] };
+    }
+    const versionImages = await loadCourseVersionScopedImages({
+      articleArticleId,
+      articleDocumentId,
+      draftArticleId,
+      draftDocumentId,
+      articleVersionNo: versions[0]?.versionNo ?? null,
+      draftVersionNo: draftVersions[0]?.versionNo ?? null,
+    });
+    if (
+      imageRefreshSeqRef.current !== seq ||
+      selectedCourseIdRef.current !== courseId
+    ) {
+      return { versions: [], draftVersions: [], images: [] };
+    }
+    const images = versionImages.map((image, index) => ({
+      name: courseImageDisplayLabel(image.kind, image.sequenceNo, index),
+      path: image.publicUrl || `/api/images/${image.id}`,
+      articleId: courseId,
+      articleTitle: courseTitle,
+      articlePath: "",
+      kind: image.kind,
+      sequenceNo: image.sequenceNo ?? undefined,
+    }));
+    const articleVersionNo = versions[0]?.versionNo ?? 0;
+    const draftVersionNo = draftVersions[0]?.versionNo ?? 0;
+    lastCourseImagesVersionRef.current = {
+      courseId,
+      articleVersionNo,
+      draftVersionNo,
+    };
+    setArticleVersions(versions);
+    setDraftArticleVersions(draftVersions);
+    // 整课 loading 中也可写 images：水位已抬，Part5 收尾时会保留较新图
+    setCourseContent((current) => ({ ...current, images }));
+    return { versions, draftVersions, images };
+  }
+
   async function updateCourseContent(
     kind: "draft" | "article",
     value: string,
@@ -494,8 +589,13 @@ export function useChengwenfangPart7(s: Record<string, any>) {
             : course,
         ),
       }));
+      // 正文已落库；配图刷新失败不回滚正文
+      try {
+        await refreshCourseVersionImages();
+      } catch {
+        /* 忽略：用户可再进配套图片或整页刷新 */
+      }
       if (kind === "article") {
-        setArticleVersions(await loadArticleVersions(articleId, documentId));
         setHumanReviews((current) => {
           const next = { ...current };
           delete next[selectedCourse.id];
@@ -531,8 +631,8 @@ export function useChengwenfangPart7(s: Record<string, any>) {
       documentId,
     );
     setCourseContent((current) => ({ ...current, [kind]: restored.content }));
+    await refreshCourseVersionImages();
     if (kind === "article") {
-      setArticleVersions(await loadArticleVersions(articleId, documentId));
       setHumanReviews((current) => {
         const next = { ...current };
         delete next[selectedCourse.id];
@@ -553,10 +653,11 @@ export function useChengwenfangPart7(s: Record<string, any>) {
       versionId,
       documentId,
     );
-    setCourseContent((current) => ({ ...current, article: restored.content }));
-    setArticleVersions(
-      await loadArticleVersions(courseContent.articleArticleId, documentId),
-    );
+    setCourseContent((current) => ({
+      ...current,
+      article: restored.content,
+    }));
+    await refreshCourseVersionImages();
     setHumanReviews((current) => {
       const next = { ...current };
       delete next[selectedCourse.id];
@@ -572,6 +673,7 @@ export function useChengwenfangPart7(s: Record<string, any>) {
     toggleCourseGroup,
     updateCourseContent,
     resetCourseContent,
-    restoreCourseVersion
+    restoreCourseVersion,
+    refreshCourseVersionImages,
   };
 }
