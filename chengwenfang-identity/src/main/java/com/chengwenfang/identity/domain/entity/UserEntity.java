@@ -49,4 +49,7 @@ public class UserEntity {
   /** 最近登录属地（市级），可空。 */
   @TableField("last_login_region")
   private String lastLoginRegion;
+  /** 工作区种子初始化完成时间，可空表示尚未初始化。 */
+  @TableField("workspace_seeded_at")
+  private LocalDateTime workspaceSeededAt;
 }

@@ -77,6 +77,7 @@ public class HotNewsTopicBriefService {
    * @return 简报视图列表
    */
   public List<HotNewsBriefView> listBriefs(String topicId) {
+    topics.requireTopic(topicId);
     LambdaQueryWrapper<TopicBriefEntity> query = new LambdaQueryWrapper<TopicBriefEntity>()
         .eq(TopicBriefEntity::getTopicId, topicId)
         .orderByDesc(TopicBriefEntity::getUpdatedAt);

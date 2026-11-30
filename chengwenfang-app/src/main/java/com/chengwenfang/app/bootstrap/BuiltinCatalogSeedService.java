@@ -18,13 +18,18 @@ import com.chengwenfang.content.facade.dto.view.HotNewsThemeCommitView;
 import com.chengwenfang.content.facade.enums.ContentThemeStatus;
 import com.chengwenfang.mode.hotnews.application.hotnews.HotNewsThemeCommitOrchestrator;
 import com.chengwenfang.publishing.facade.constant.BuiltinLayoutThemeKeys;
+import com.chengwenfang.prompt.facade.BuiltinConfigFacade;
 import com.chengwenfang.prompt.facade.PromptPackBindingIds;
 import com.chengwenfang.prompt.facade.PromptPackFacade;
 import com.chengwenfang.prompt.facade.WorkflowFacade;
+import com.chengwenfang.identity.facade.OwnerContext;
+import com.chengwenfang.identity.facade.constant.SeedUserIds;
+import com.chengwenfang.prompt.facade.builtin.BuiltinConfigInspector;
 import com.chengwenfang.prompt.facade.constant.CoursePromptPackNames;
 import com.chengwenfang.prompt.facade.dto.request.PromptPackSaveRequest;
 import com.chengwenfang.prompt.facade.dto.request.WorkflowDraftSaveRequest;
 import com.chengwenfang.prompt.facade.dto.request.WorkflowPublishRequest;
+import com.chengwenfang.prompt.facade.dto.view.BuiltinInspectView;
 import com.chengwenfang.prompt.facade.dto.view.PromptPackView;
 import com.chengwenfang.prompt.facade.dto.view.WorkflowSummaryView;
 import java.nio.charset.StandardCharsets;
@@ -50,14 +55,16 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class BuiltinCatalogSeedService {
   /** 课程演示主题固定 id（与 default-themes.json 一致）。 */
-  static final String COURSE_SEED_THEME_ID = "theme-ai-self-study-zero";
+  public static final String COURSE_SEED_THEME_ID = "theme-ai-self-study-zero";
   /** 热点演示主题固定 id（与 default-themes.json 一致）。 */
-  static final String HOT_NEWS_SEED_THEME_ID = "theme-ai-frontier";
+  public static final String HOT_NEWS_SEED_THEME_ID = "theme-ai-frontier";
 
   /** 提示词包门面。 */
   private final PromptPackFacade promptPacks;
   /** 工作流门面。 */
   private final WorkflowFacade workflows;
+  /** 内置包/工作流体检（就绪判定与面板同源）。 */
+  private final BuiltinConfigFacade builtinConfig;
   /** 内容门面（默认主题课壳）。 */
   private final ContentFacade content;
   /** 热点主题确认编排（与手动 wizard 同一路径：启用 + 初始渠道）。 */
@@ -83,6 +90,9 @@ public class BuiltinCatalogSeedService {
   @Value("${chengwenfang.bootstrap.force:false}")
   private boolean force;
 
+  /** 目录导入互斥锁（启动种子与登录种子共用）。 */
+  private static final Object IMPORT_LOCK = new Object();
+
   /**
    * 按当前配置的种子路径导入。
    *
@@ -90,12 +100,14 @@ public class BuiltinCatalogSeedService {
    * @throws Exception 解析或写入失败
    */
   public void importConfigured(boolean forceOverwrite) throws Exception {
-    boolean previous = this.force;
-    this.force = forceOverwrite;
-    try {
-      importCatalog(resolveCatalog(catalogPath));
-    } finally {
-      this.force = previous;
+    synchronized (IMPORT_LOCK) {
+      boolean previous = this.force;
+      this.force = forceOverwrite;
+      try {
+        importCatalog(resolveCatalog(catalogPath));
+      } finally {
+        this.force = previous;
+      }
     }
   }
 
@@ -120,8 +132,7 @@ public class BuiltinCatalogSeedService {
   }
 
   /**
-   * 是否需要自动补种：空库，或演示主题/已发布工作流基线未齐。
-   * <p>避免「提示词包已写入、后续主题失败」后永远跳过。
+   * 是否需要自动补种：空库，或当前种子管理员名下基线未齐。
    *
    * @return 需要自动导入则为 true
    */
@@ -129,22 +140,57 @@ public class BuiltinCatalogSeedService {
     if (isEmptyLibrary()) {
       return true;
     }
-    return !seedBaselineComplete(
-        countPublishedWorkflows(),
-        countThemeCourses(COURSE_SEED_THEME_ID),
-        countHotNewsChannels(HOT_NEWS_SEED_THEME_ID));
+    return !isOwnerWorkspaceReady(SeedUserIds.ADMIN, COURSE_SEED_THEME_ID, HOT_NEWS_SEED_THEME_ID);
   }
 
   /**
-   * 自动种子后的基线是否已齐（三条已发布工作流 + 两演示主题有内容）。
+   * 自动种子后种子管理员基线是否已齐。
    *
    * @return 齐则为 true
    */
   public boolean isSeedBaselineComplete() {
-    return seedBaselineComplete(
-        countPublishedWorkflows(),
-        countThemeCourses(COURSE_SEED_THEME_ID),
-        countHotNewsChannels(HOT_NEWS_SEED_THEME_ID));
+    return isOwnerWorkspaceReady(SeedUserIds.ADMIN, COURSE_SEED_THEME_ID, HOT_NEWS_SEED_THEME_ID);
+  }
+
+  /**
+   * 指定用户工作区是否齐备（内置包/工作流节点集 + 两演示主题 + 排版主题）。
+   *
+   * @param ownerUserId     所属用户
+   * @param courseThemeId   课程演示主题 id
+   * @param hotNewsThemeId  热点演示主题 id
+   * @return 齐则为 true
+   */
+  public boolean isOwnerWorkspaceReady(String ownerUserId, String courseThemeId, String hotNewsThemeId) {
+    if (StrUtil.isBlank(ownerUserId)) {
+      return false;
+    }
+    boolean[] builtinReady = {false};
+    OwnerContext.runAs(ownerUserId, () -> {
+      BuiltinInspectView view = builtinConfig.inspect();
+      builtinReady[0] = view != null && view.isPromptPackReady() && view.isWorkflowReady();
+    });
+    return builtinReady[0]
+        && countThemeCourses(courseThemeId) > 0
+        && countHotNewsChannels(hotNewsThemeId) > 0
+        && hasCatalogLayoutTheme(ownerUserId);
+  }
+
+  /**
+   * 是否已有 catalog 期望的排版主题（排除 listThemes 写入的空 Default）。
+   *
+   * @param ownerUserId 所属用户
+   * @return 已有则为 true
+   */
+  private boolean hasCatalogLayoutTheme(String ownerUserId) {
+    if (StrUtil.isBlank(ownerUserId)) {
+      return false;
+    }
+    Integer count = jdbc.queryForObject(
+        "SELECT COUNT(1) FROM layout_themes WHERE owner_user_id=? AND theme_key=?",
+        Integer.class,
+        ownerUserId,
+        BuiltinLayoutThemeKeys.MDNICE_ZIYUN_OPTIMA);
+    return count != null && count > 0;
   }
 
   /**
@@ -161,13 +207,136 @@ public class BuiltinCatalogSeedService {
   /**
    * 种子基线是否齐备。
    *
-   * @param publishedWorkflows 已发布工作流定义数
-   * @param courseLessons      课程演示主题课壳数
-   * @param hotNewsChannels    热点演示主题渠道数
+   * @param matchedExpectedPacks 命中期望 name+scene 的提示词包数
+   * @param publishedWorkflows   已发布工作流定义数
+   * @param courseLessons        课程演示主题课壳数
+   * @param hotNewsChannels      热点演示主题渠道数
    * @return 齐则为 true
    */
-  static boolean seedBaselineComplete(int publishedWorkflows, int courseLessons, int hotNewsChannels) {
-    return publishedWorkflows >= 3 && courseLessons > 0 && hotNewsChannels > 0;
+  static boolean seedBaselineComplete(
+      int matchedExpectedPacks, int publishedWorkflows, int courseLessons, int hotNewsChannels) {
+    int expectedPromptPacks = BuiltinConfigInspector.expectedPromptPacks().size();
+    return matchedExpectedPacks >= expectedPromptPacks
+        && publishedWorkflows >= 3
+        && courseLessons > 0
+        && hotNewsChannels > 0;
+  }
+
+  /**
+   * 当前 OwnerContext 下写入 catalog 中全部提示词包。
+   *
+   * @throws Exception 解析或写入失败
+   */
+  public void seedPromptPacksForCurrentOwner() throws Exception {
+    JsonNode root = objectMapper.readTree(resolveCatalog(catalogPath).toFile());
+    JsonNode promptPackNodes = root.path("promptPacks");
+    if (!promptPackNodes.isArray()) {
+      return;
+    }
+    for (JsonNode promptPackNode : promptPackNodes) {
+      upsertPromptPack(promptPackNode);
+    }
+  }
+
+  /**
+   * 当前 OwnerContext 下确保并发布 catalog 中内置工作流。
+   *
+   * @throws Exception 解析或写入失败
+   */
+  public void seedWorkflowsForCurrentOwner() throws Exception {
+    JsonNode root = objectMapper.readTree(resolveCatalog(catalogPath).toFile());
+    JsonNode workflowNodes = root.path("workflows");
+    if (workflowNodes.isArray()) {
+      for (JsonNode workflowNode : workflowNodes) {
+        publishWorkflow(workflowNode);
+      }
+    }
+    // catalog 可能落后于 Java 图种子：按规范节点集再核对一遍（缺则覆盖发布）
+    Map<String, String> promptPackIdsByName = promptPackIdsByNameForCurrentOwner();
+    workflows.ensureCourseContentBuiltin(promptPackIdsByName);
+    workflows.ensureHotNewsArticleBuiltin(promptPackIdsByName);
+    workflows.ensureHotNewsRadarCollectBuiltin(promptPackIdsByName);
+  }
+
+  /**
+   * 当前 OwnerContext 下提示词包名 → id（同名取先出现者）。
+   *
+   * @return 名称索引
+   */
+  private Map<String, String> promptPackIdsByNameForCurrentOwner() {
+    Map<String, String> idsByName = new java.util.LinkedHashMap<>();
+    for (PromptPackView promptPack : promptPacks.listPromptPacks()) {
+      if (promptPack == null || StrUtil.isBlank(promptPack.getName()) || StrUtil.isBlank(promptPack.getId())) {
+        continue;
+      }
+      idsByName.putIfAbsent(promptPack.getName().trim(), promptPack.getId());
+    }
+    return idsByName;
+  }
+
+  /**
+   * 当前 OwnerContext 下写入 catalog 中排版主题。
+   *
+   * @throws Exception 解析或写入失败
+   */
+  public void seedLayoutThemesForCurrentOwner() throws Exception {
+    JsonNode root = objectMapper.readTree(resolveCatalog(catalogPath).toFile());
+    JsonNode themeNodes = root.path("layoutThemes");
+    if (!themeNodes.isArray()) {
+      themeNodes = root.path("publishingThemes");
+    }
+    if (!themeNodes.isArray()) {
+      return;
+    }
+    for (JsonNode themeNode : themeNodes) {
+      upsertLayoutTheme(themeNode);
+    }
+  }
+
+  /**
+   * 统计指定用户命中期望清单（name+scene）的提示词包数。
+   *
+   * @param ownerUserId 所属用户
+   * @return 命中条数
+   */
+  int countMatchedExpectedPromptPacks(String ownerUserId) {
+    if (StrUtil.isBlank(ownerUserId)) {
+      return 0;
+    }
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT name, scene FROM prompt_packs WHERE deleted_at IS NULL AND owner_user_id=?",
+        ownerUserId);
+    java.util.HashSet<String> present = new java.util.HashSet<>();
+    for (Map<String, Object> row : rows) {
+      if (row == null) {
+        continue;
+      }
+      String name = String.valueOf(row.getOrDefault("name", ""));
+      String scene = String.valueOf(row.getOrDefault("scene", ""));
+      present.add(name + "\0" + scene);
+    }
+    int matched = 0;
+    for (BuiltinConfigInspector.ExpectedPromptPack expected : BuiltinConfigInspector.expectedPromptPacks()) {
+      if (present.contains(expected.name() + "\0" + expected.scene())) {
+        matched++;
+      }
+    }
+    return matched;
+  }
+
+  /**
+   * 指定用户已发布工作流数。
+   *
+   * @param ownerUserId 所属用户
+   * @return 行数
+   */
+  private int countPublishedWorkflowsForOwner(String ownerUserId) {
+    Integer count = jdbc.queryForObject(
+        "SELECT COUNT(1) FROM workflow_definitions WHERE owner_user_id=? "
+            + "AND published_version_id IS NOT NULL AND TRIM(published_version_id) <> ''",
+        Integer.class,
+        ownerUserId);
+    return count == null ? 0 : count;
   }
 
   /**
@@ -179,17 +348,6 @@ public class BuiltinCatalogSeedService {
   private int countRows(String sql) {
     Integer count = jdbc.queryForObject(sql, Integer.class);
     return count == null ? 0 : count;
-  }
-
-  /**
-   * 已发布工作流定义数。
-   *
-   * @return 行数
-   */
-  private int countPublishedWorkflows() {
-    return countRows(
-        "SELECT COUNT(1) FROM workflow_definitions WHERE published_version_id IS NOT NULL"
-            + " AND TRIM(published_version_id) <> ''");
   }
 
   /**
@@ -357,6 +515,60 @@ public class BuiltinCatalogSeedService {
     // 热点演示主题在未确认主要意图时会拒绝启用；不能因此丢掉课程主题或已经写入的沉淀池
     seedThemeIsolated("课程演示主题", () -> seedCourseTheme(root.path("courseTheme")));
     seedThemeIsolated("热点演示主题", () -> seedHotNewsTheme(root.path("hotNewsTheme")));
+  }
+
+  /**
+   * 为当前 {@code OwnerContext} 写入演示课程主题。
+   * <p>{@code idSuffix} 空白时使用种子固定 id（管理员）；非空时为主题 id/code 追加后缀。
+   *
+   * @param idSuffix 主题 id/code 后缀；空白则用固定种子 id
+   * @throws Exception 解析或写入失败
+   */
+  public void seedCourseThemeForCurrentOwner(String idSuffix) throws Exception {
+    JsonNode root = objectMapper.readTree(resolveCatalog(defaultThemesPath).toFile());
+    seedCourseTheme(withThemeIdentity(root.path("courseTheme"), idSuffix));
+  }
+
+  /**
+   * 为当前 {@code OwnerContext} 写入演示热点主题。
+   *
+   * @param idSuffix 主题 id/code 后缀；空白则用固定种子 id
+   * @throws Exception 解析或写入失败
+   */
+  public void seedHotNewsThemeForCurrentOwner(String idSuffix) throws Exception {
+    JsonNode root = objectMapper.readTree(resolveCatalog(defaultThemesPath).toFile());
+    seedHotNewsTheme(withThemeIdentity(root.path("hotNewsTheme"), idSuffix));
+  }
+
+  /**
+   * 按后缀改写主题 id 与 code（含 briefing.naming.code）。
+   *
+   * @param node     原始主题节点
+   * @param idSuffix 后缀；空白则原样返回
+   * @return 可写入的主题节点
+   */
+  static JsonNode withThemeIdentity(JsonNode node, String idSuffix) {
+    if (node == null || node.isMissingNode() || node.isNull()) {
+      return node;
+    }
+    if (StrUtil.isBlank(idSuffix) || !(node instanceof ObjectNode)) {
+      return node;
+    }
+    ObjectNode copy = ((ObjectNode) node).deepCopy();
+    String baseId = text(copy, "id");
+    String baseCode = text(copy, "code");
+    if (StrUtil.isNotBlank(baseId)) {
+      copy.put("id", baseId + "-" + idSuffix);
+    }
+    if (StrUtil.isNotBlank(baseCode)) {
+      String nextCode = baseCode + "_" + idSuffix;
+      copy.put("code", nextCode);
+      JsonNode naming = copy.path("briefing").path("naming");
+      if (naming instanceof ObjectNode namingNode) {
+        namingNode.put("code", nextCode);
+      }
+    }
+    return copy;
   }
 
   /**
@@ -629,9 +841,8 @@ public class BuiltinCatalogSeedService {
     if (existing != null && !force) {
       // 命中旧名别名时只改名，不覆盖用户已改的指令正文
       if (!name.equals(existing.getName())) {
-        promptPacks.updatePromptPackById(
-            existing.getId(),
-            PromptPackSaveRequest.builder().name(name).build());
+        promptPacks.upsertPromptPackForSeed(
+            PromptPackSaveRequest.builder().id(existing.getId()).name(name).build());
         log.info("已将 提示词包 旧名「{}」改为「{}」 scene={}", existing.getName(), name, scene);
         return true;
       }
@@ -652,7 +863,7 @@ public class BuiltinCatalogSeedService {
         .enabled(Boolean.TRUE)
         .nodeBindings(null)
         .build();
-    promptPacks.upsertPromptPack(body);
+    promptPacks.upsertPromptPackForSeed(body);
     log.info("{} 提示词包 name={} scene={}", existing == null ? "创建" : "覆盖", name, scene);
     return true;
   }
@@ -725,30 +936,34 @@ public class BuiltinCatalogSeedService {
     String type = StrUtil.blankToDefault(text(themeNode, "type"), "custom");
     String status = StrUtil.blankToDefault(text(themeNode, "status"), "enabled");
     String dbStatus = "disabled".equalsIgnoreCase(status) ? "disabled" : "active";
+    String ownerUserId = OwnerContext.get();
+    if (StrUtil.isBlank(ownerUserId)) {
+      throw new IllegalStateException("排版主题种子需要 OwnerContext");
+    }
     JsonNode configNode = themeNode.get("config");
     Map<String, Object> config = configNode == null || configNode.isNull()
         ? Map.of()
         : objectMapper.convertValue(configNode, new TypeReference<Map<String, Object>>() {});
     String configJson = objectMapper.writeValueAsString(config);
     List<Map<String, Object>> existing = jdbc.queryForList(
-        "SELECT id, current_version_id FROM layout_themes WHERE theme_key=? OR name=? LIMIT 1",
-        key, name);
+        "SELECT id, current_version_id FROM layout_themes WHERE owner_user_id=? AND (theme_key=? OR name=?) LIMIT 1",
+        ownerUserId, key, name);
     if (!existing.isEmpty() && !force) {
-      log.info("跳过已有排版主题 key={} name={}", key, name);
+      log.info("跳过已有排版主题 owner={} key={} name={}", ownerUserId, key, name);
       return false;
     }
     if (existing.isEmpty()) {
       String themeId = IdsUtil.newId();
       String versionId = IdsUtil.newId();
       jdbc.update(
-          "INSERT INTO layout_themes (id, theme_key, name, theme_type, status, current_version_id, created_at, updated_at) "
-              + "VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
-          themeId, key, name, type, dbStatus, versionId);
+          "INSERT INTO layout_themes (id, owner_user_id, theme_key, name, theme_type, status, current_version_id, created_at, updated_at) "
+              + "VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
+          themeId, ownerUserId, key, name, type, dbStatus, versionId);
       jdbc.update(
           "INSERT INTO layout_theme_versions (id, layout_theme_id, version_no, schema_version, config_json, content_hash, created_at) "
               + "VALUES (?,?,1,?,?,?,UTC_TIMESTAMP(3))",
           versionId, themeId, themeNode.path("schemaVersion").asInt(1), configJson, sha256(configJson));
-      log.info("创建排版主题 key={} name={}", key, name);
+      log.info("创建排版主题 owner={} key={} name={}", ownerUserId, key, name);
       return true;
     }
     String themeId = String.valueOf(existing.get(0).get("id"));
@@ -765,7 +980,7 @@ public class BuiltinCatalogSeedService {
     jdbc.update(
         "UPDATE layout_themes SET theme_key=?, name=?, theme_type=?, status=?, current_version_id=?, updated_at=UTC_TIMESTAMP(3) WHERE id=?",
         key, name, type, dbStatus, versionId, themeId);
-    log.info("覆盖排版主题 key={} name={} version={}", key, name, nextVersion);
+    log.info("覆盖排版主题 owner={} key={} name={} version={}", ownerUserId, key, name, nextVersion);
     return true;
   }
 

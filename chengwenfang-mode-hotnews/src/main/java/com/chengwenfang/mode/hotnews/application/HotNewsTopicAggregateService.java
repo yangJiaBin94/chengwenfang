@@ -286,8 +286,10 @@ public class HotNewsTopicAggregateService {
    * @param expireUnscored  是否淘汰尚未写出写作分的 discovered 选题
    */
   public void applyDailyTopicLimit(String themeId, boolean expireUnscored) {
-    List<TopicClusterEntity> rows = topicMapper.selectList(
-        new LambdaQueryWrapper<TopicClusterEntity>().eq(TopicClusterEntity::getThemeId, themeId));
+    LambdaQueryWrapper<TopicClusterEntity> limitQuery =
+        new LambdaQueryWrapper<TopicClusterEntity>().eq(TopicClusterEntity::getThemeId, themeId);
+    OwnerScopeQueryHelper.applyOwnerEquals(limitQuery, ownerScope, TopicClusterEntity::getOwnerUserId);
+    List<TopicClusterEntity> rows = topicMapper.selectList(limitQuery);
     if (rows.isEmpty()) {
       return;
     }
@@ -435,10 +437,12 @@ public class HotNewsTopicAggregateService {
    * @param themeId 主题 ID
    */
   public void refreshTopicScores(String themeId) {
-    List<TopicClusterEntity> rows = topicMapper.selectList(
+    LambdaQueryWrapper<TopicClusterEntity> scoreQuery =
         new LambdaQueryWrapper<TopicClusterEntity>()
             .eq(TopicClusterEntity::getThemeId, themeId)
-            .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED));
+            .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED);
+    OwnerScopeQueryHelper.applyOwnerEquals(scoreQuery, ownerScope, TopicClusterEntity::getOwnerUserId);
+    List<TopicClusterEntity> rows = topicMapper.selectList(scoreQuery);
     LocalDateTime now = LocalDateTime.now();
     for (TopicClusterEntity cluster : rows) {
       TopicScoreDetails previousDetails = scoreDetailsStore.read(cluster.getId());

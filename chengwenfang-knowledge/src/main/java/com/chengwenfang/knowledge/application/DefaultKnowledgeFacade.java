@@ -411,11 +411,8 @@ public class DefaultKnowledgeFacade implements KnowledgeFacade {
         .eq(KnowledgeDocumentEntity::getStatus, KnowledgeDocumentStatus.FAILED.getValue());
     applyDocumentOwnerFilter(failedQuery);
     long failed = ObjectUtil.defaultIfNull(documentMapper.selectCount(failedQuery), 0L);
-    String ownerFilterForStats = "";
-    if (!ownerScope.currentUserIsAdmin()) {
-      // 无身份时用不可能命中的占位，避免统计全库
-      ownerFilterForStats = ownerScope.currentOwnerUserId().orElse("__no_owner__");
-    }
+    // 无身份时用不可能命中的占位，避免统计全库（含管理员）
+    String ownerFilterForStats = ownerScope.currentOwnerUserId().orElse("__no_owner__");
     List<KnowledgeSourceCountView> bySource = new ArrayList<>();
     for (com.chengwenfang.knowledge.domain.model.KnowledgeSourceKindCountRow row
         : documentMapper.countGroupBySourceKind(ownerFilterForStats)) {
@@ -944,14 +941,11 @@ public class DefaultKnowledgeFacade implements KnowledgeFacade {
   }
 
   /**
-   * 非管理员列表按当前用户过滤文档。
+   * 列表按当前用户过滤文档（含管理员）。
    *
    * @param query 文档查询
    */
   private void applyDocumentOwnerFilter(LambdaQueryWrapper<KnowledgeDocumentEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");
@@ -961,14 +955,11 @@ public class DefaultKnowledgeFacade implements KnowledgeFacade {
   }
 
   /**
-   * 非管理员列表按当前用户过滤会话。
+   * 列表按当前用户过滤会话（含管理员）。
    *
    * @param query 会话查询
    */
   private void applySessionOwnerFilter(LambdaQueryWrapper<KnowledgeChatSessionEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");

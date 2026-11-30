@@ -7,7 +7,6 @@ import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.identity.facade.OwnerContext;
 import com.chengwenfang.identity.facade.OwnerScope;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import com.chengwenfang.identity.facade.enums.UserRole;
 import java.util.List;
 import java.util.Optional;
@@ -44,10 +43,11 @@ public class OwnerScopeImpl implements OwnerScope {
 
   /**
    * {@inheritDoc}
+   * <p>失败封闭：无 OwnerContext 且未登录时抛未登录，不再回落种子管理员。
    */
   @Override
   public String effectiveOwnerUserId() {
-    return currentOwnerUserId().orElse(SeedUserIds.ADMIN);
+    return requireOwnerUserIdForWrite().orElseThrow();
   }
 
   /**
@@ -77,19 +77,17 @@ public class OwnerScopeImpl implements OwnerScope {
 
   /**
    * {@inheritDoc}
+   * <p>管理员亦不绕过：非本人资源一律拒绝（用户管理走独立权限，不经本方法）。
+   * 空白 owner 视为不可访问，不再回落种子管理员。
    */
   @Override
   public void assertCanAccess(String resourceOwnerUserId) {
-    // 旧数据未写 owner 时按种子管理员归属
-    String normalizedOwnerId = StrUtil.blankToDefault(resourceOwnerUserId, SeedUserIds.ADMIN);
     Optional<String> currentOwnerId = currentOwnerUserId();
     if (currentOwnerId.isEmpty()) {
       throw new BusinessException(ErrorCodes.UNAUTHORIZED, "请先登录", 401);
     }
-    if (currentUserIsAdmin()) {
-      return;
-    }
-    if (!currentOwnerId.get().equals(normalizedOwnerId)) {
+    if (StrUtil.isBlank(resourceOwnerUserId)
+        || !currentOwnerId.get().equals(resourceOwnerUserId.trim())) {
       throw new BusinessException(ErrorCodes.OWNER_MISMATCH, "无权访问该资源", 403);
     }
   }

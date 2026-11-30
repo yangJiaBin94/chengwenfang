@@ -74,14 +74,11 @@ public class ManualUploadSourceConnector implements KnowledgeSourceConnector {
   }
 
   /**
-   * 非管理员按当前用户过滤文档；无身份时失败关闭（0 行）。
+   * 按当前用户过滤文档（含管理员）；无身份时失败关闭（0 行）。
    *
    * @param query 文档查询
    */
   private void applyDocumentOwnerFilter(LambdaQueryWrapper<KnowledgeDocumentEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");

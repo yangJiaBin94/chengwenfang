@@ -312,14 +312,11 @@ public class JobFacadeImpl implements JobFacade {
   }
 
   /**
-   * 非管理员列表查询按当前用户过滤；鉴权关闭或 Worker 无会话时不过滤。
+   * 列表查询按当前用户过滤（含管理员）；无会话时 {@code 1 = 0}。
    *
    * @param query 任务查询
    */
   private void applyOwnerFilter(LambdaQueryWrapper<JobEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");

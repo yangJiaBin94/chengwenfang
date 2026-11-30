@@ -74,7 +74,9 @@ public class HotNewsChannelController {
   @PutMapping("/hot-news/channels")
   @Operation(summary = "幂等写入热点频道")
   public ApiResult<HotNewsChannelView> upsertChannel(@Valid @RequestBody(required = false) HotNewsChannelUpsertRequest body) {
-    return ApiResult.ok(hotNews.upsertChannel(body));
+    HotNewsChannelUpsertRequest req = body == null ? new HotNewsChannelUpsertRequest() : body;
+    content.assertThemeEnabled(req.getThemeId());
+    return ApiResult.ok(hotNews.upsertChannel(req));
   }
 
   /**

@@ -256,6 +256,39 @@ public class AuthFacadeImpl implements AuthFacade {
   }
 
   /**
+   * {@inheritDoc}
+   */
+  @Override
+  @Transactional
+  public void markWorkspaceSeeded() {
+    UserEntity user = requireCurrentEnabledUser();
+    if (user.getWorkspaceSeededAt() != null) {
+      return;
+    }
+    LocalDateTime now = LocalDateTime.now();
+    user.setWorkspaceSeededAt(now);
+    user.setUpdatedAt(now);
+    userMapper.updateById(user);
+    log.info("已标记工作区种子完成 userId={}", user.getId());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  @Transactional
+  public void clearWorkspaceSeeded() {
+    UserEntity user = requireCurrentEnabledUser();
+    if (user.getWorkspaceSeededAt() == null) {
+      return;
+    }
+    user.setWorkspaceSeededAt(null);
+    user.setUpdatedAt(LocalDateTime.now());
+    userMapper.updateById(user);
+    log.info("已清除工作区种子标记 userId={}", user.getId());
+  }
+
+  /**
    * 组装当前用户（含角色权限）。
    *
    * @param user 用户实体
@@ -271,6 +304,7 @@ public class AuthFacadeImpl implements AuthFacade {
         .avatarUrl(AvatarUrls.fromFileId(user.getAvatarFileId()))
         .roles(roles)
         .permissions(permissions)
+        .workspaceSeeded(user.getWorkspaceSeededAt() != null)
         .build();
   }
 

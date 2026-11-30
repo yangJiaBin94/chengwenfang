@@ -126,6 +126,10 @@ public class HotNewsTopicController {
   public ApiResult<List<HotNewsTopicView>> topics(
       @RequestParam(required = false) String themeId,
       @RequestParam(defaultValue = "50") int limit) {
+    // 带 themeId 时必须校验归属，避免列表副作用改写他户选题
+    if (themeId != null && !themeId.isBlank()) {
+      content.assertThemeActive(themeId);
+    }
     return ApiResult.ok(hotNews.listTopics(themeId, limit));
   }
 

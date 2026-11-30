@@ -3,15 +3,20 @@ package com.chengwenfang.content.application;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.chengwenfang.common.BusinessException;
+import com.chengwenfang.common.ErrorCodes;
+import com.chengwenfang.content.domain.entity.ContentThemeEntity;
 import com.chengwenfang.content.domain.entity.ThemeProfileEntity;
 import com.chengwenfang.content.domain.entity.ThemeProfileItemEntity;
 import com.chengwenfang.content.domain.entity.ThemeScoringRubricDimensionEntity;
 import com.chengwenfang.content.domain.entity.ThemeScoringRubricEntity;
 import com.chengwenfang.content.facade.constant.ThemeProfileKinds;
+import com.chengwenfang.content.infrastructure.mapper.ContentThemeMapper;
 import com.chengwenfang.content.infrastructure.mapper.ThemeProfileItemMapper;
 import com.chengwenfang.content.infrastructure.mapper.ThemeProfileMapper;
 import com.chengwenfang.content.infrastructure.mapper.ThemeScoringRubricDimensionMapper;
 import com.chengwenfang.content.infrastructure.mapper.ThemeScoringRubricMapper;
+import com.chengwenfang.identity.facade.OwnerScope;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +32,8 @@ public class ThemeProfileStore {
   private final ThemeProfileItemMapper itemMapper;
   private final ThemeScoringRubricMapper rubricMapper;
   private final ThemeScoringRubricDimensionMapper dimensionMapper;
+  private final ContentThemeMapper themeMapper;
+  private final OwnerScope ownerScope;
   private final ContentEntityUtil support;
 
   public ThemeProfileStore(
@@ -34,11 +41,15 @@ public class ThemeProfileStore {
       ThemeProfileItemMapper itemMapper,
       ThemeScoringRubricMapper rubricMapper,
       ThemeScoringRubricDimensionMapper dimensionMapper,
+      ContentThemeMapper themeMapper,
+      OwnerScope ownerScope,
       ContentEntityUtil support) {
     this.profileMapper = profileMapper;
     this.itemMapper = itemMapper;
     this.rubricMapper = rubricMapper;
     this.dimensionMapper = dimensionMapper;
+    this.themeMapper = themeMapper;
+    this.ownerScope = ownerScope;
     this.support = support;
   }
 
@@ -115,6 +126,7 @@ public class ThemeProfileStore {
    */
   @Transactional
   public void ensureBriefing(String themeId) {
+    assertThemeOwned(themeId, true);
     ThemeProfileEntity existing = selectProfile(themeId, ThemeProfileKinds.BRIEFING);
     if (existing != null) {
       return;
@@ -133,6 +145,8 @@ public class ThemeProfileStore {
     if (StrUtil.isBlank(themeId)) {
       return Map.of();
     }
+    // 读允许软删主题（回收站列表组装画像），写路径另行要求未删除
+    assertThemeOwned(themeId, false);
     ThemeProfileEntity profile = selectProfile(themeId, profileKind);
     if (profile == null) {
       return Map.of();
@@ -155,6 +169,7 @@ public class ThemeProfileStore {
   }
 
   private void save(String themeId, String profileKind, Map<String, Object> root, LocalDateTime updatedAt) {
+    assertThemeOwned(themeId, true);
     ThemeProfileAssembler.AssembledProfile assembled =
         ThemeProfileAssembler.fromMap(themeId, profileKind, root, updatedAt);
     clearChildren(themeId, profileKind);
@@ -193,6 +208,23 @@ public class ThemeProfileStore {
     itemMapper.delete(new LambdaQueryWrapper<ThemeProfileItemEntity>()
         .eq(ThemeProfileItemEntity::getThemeId, themeId)
         .eq(ThemeProfileItemEntity::getProfileKind, profileKind));
+  }
+
+  /**
+   * 校验主题归属当前用户。
+   *
+   * @param themeId       主题 id
+   * @param requireActive true 时拒绝已软删主题
+   */
+  private void assertThemeOwned(String themeId, boolean requireActive) {
+    ContentThemeEntity theme = themeMapper.selectById(themeId);
+    if (theme == null) {
+      throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "主题不存在", 404);
+    }
+    if (requireActive && theme.getDeletedAt() != null) {
+      throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "主题不存在", 404);
+    }
+    ownerScope.assertCanAccess(theme.getOwnerUserId());
   }
 
   private ThemeProfileEntity selectProfile(String themeId, String profileKind) {

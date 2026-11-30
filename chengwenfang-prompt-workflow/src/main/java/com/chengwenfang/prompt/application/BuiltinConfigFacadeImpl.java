@@ -2,6 +2,8 @@ package com.chengwenfang.prompt.application;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
+import com.chengwenfang.identity.facade.OwnerScope;
 import com.chengwenfang.prompt.domain.entity.PromptPackEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowDefinitionEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowVersionEntity;
@@ -32,6 +34,8 @@ public class BuiltinConfigFacadeImpl implements BuiltinConfigFacade {
   private final WorkflowDefinitionMapper definitionMapper;
   /** 工作流版本表。 */
   private final WorkflowVersionMapper versionMapper;
+  /** 当前用户数据范围（按人隔离体检）。 */
+  private final OwnerScope ownerScope;
 
   /**
    * {@inheritDoc}
@@ -58,8 +62,11 @@ public class BuiltinConfigFacadeImpl implements BuiltinConfigFacade {
    * @return 提示词包 行
    */
   private List<PromptPackRow> loadPromptPacks() {
-    List<PromptPackEntity> entities = promptPackMapper.selectList(new LambdaQueryWrapper<PromptPackEntity>()
-        .isNull(PromptPackEntity::getDeletedAt));
+    // 仅体检当前用户副本，避免多人种子后库内条数翻倍误报
+    LambdaQueryWrapper<PromptPackEntity> query = new LambdaQueryWrapper<PromptPackEntity>()
+        .isNull(PromptPackEntity::getDeletedAt);
+    OwnerScopeQueryHelper.applyOwnerEquals(query, ownerScope, PromptPackEntity::getOwnerUserId);
+    List<PromptPackEntity> entities = promptPackMapper.selectList(query);
     List<PromptPackRow> rows = new ArrayList<>();
     for (PromptPackEntity entity : entities) {
       rows.add(new PromptPackRow(
@@ -78,7 +85,10 @@ public class BuiltinConfigFacadeImpl implements BuiltinConfigFacade {
    * @return 工作流行
    */
   private List<WorkflowRow> loadWorkflows() {
-    List<WorkflowDefinitionEntity> definitions = definitionMapper.selectList(null);
+    LambdaQueryWrapper<WorkflowDefinitionEntity> query = new LambdaQueryWrapper<>();
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        query, ownerScope, WorkflowDefinitionEntity::getOwnerUserId);
+    List<WorkflowDefinitionEntity> definitions = definitionMapper.selectList(query);
     List<WorkflowRow> rows = new ArrayList<>();
     for (WorkflowDefinitionEntity definition : definitions) {
       String snapshot = null;

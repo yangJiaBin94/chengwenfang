@@ -1363,6 +1363,22 @@
             ]
           },
           {
+            "id": "radar_ai_web_search_topics",
+            "key": "radar_ai_web_search_topics",
+            "typeKey": "radar_ai_web_search_topics",
+            "type": "radar_ai_web_search_topics",
+            "name": "AI 联网搜选题",
+            "label": "AI 联网搜选题",
+            "enabled": true,
+            "config": {
+              "timeoutSeconds": 360,
+              "maxAttempts": 1,
+              "failurePolicy": "continue_with_warning",
+              "modelType": "text"
+            },
+            "promptPackBindings": []
+          },
+          {
             "id": "radar_persist_cluster",
             "key": "radar_persist_cluster",
             "typeKey": "radar_persist_cluster",
@@ -1468,8 +1484,13 @@
             "target": "radar_candidate_filter"
           },
           {
-            "id": "e_radar_candidate_filter_radar_persist_cluster",
+            "id": "e_radar_candidate_filter_radar_ai_web_search_topics",
             "source": "radar_candidate_filter",
+            "target": "radar_ai_web_search_topics"
+          },
+          {
+            "id": "e_radar_ai_web_search_topics_radar_persist_cluster",
+            "source": "radar_ai_web_search_topics",
             "target": "radar_persist_cluster"
           },
           {

@@ -284,14 +284,11 @@ public class Neo4jKnowledgeGraphStore implements KnowledgeGraphStore {
   }
 
   /**
-   * 检索侧所属用户：管理员空串不过滤；无身份用不可命中占位。
+   * 检索侧所属用户：始终当前用户；无身份用不可命中占位。
    *
    * @return owner 过滤值
    */
   private String retrievalOwnerUserId() {
-    if (ownerScope.currentUserIsAdmin()) {
-      return "";
-    }
     return ownerScope.currentOwnerUserId().orElse("__no_owner__");
   }
 

@@ -1,10 +1,15 @@
 package com.chengwenfang.app.adapter.web.hotnews;
 
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import com.chengwenfang.common.ApiResult;
+import com.chengwenfang.common.BusinessException;
+import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.content.facade.ContentFacade;
+import com.chengwenfang.content.facade.constant.ContentModeIds;
 import com.chengwenfang.content.facade.constant.HotNewsTopicFreshness;
+import com.chengwenfang.content.facade.dto.view.ContentThemeView;
 import com.chengwenfang.mode.hotnews.facade.HotNewsFacade;
-import com.chengwenfang.sourcing.facade.constant.HotNewsFetchKeys;
 import com.chengwenfang.sourcing.facade.dto.view.HotNewsFetchRunView;
 import com.chengwenfang.sourcing.facade.dto.request.HotNewsFetchStartRequest;
 import com.chengwenfang.sourcing.facade.dto.view.HotNewsItemView;
@@ -46,15 +51,31 @@ public class HotNewsFetchController {
   @PostMapping("/hot-news/fetch")
   @Operation(summary = "启动热点抓取任务")
   public ApiResult<JobView> fetch(@Valid @RequestBody(required = false) HotNewsFetchStartRequest body) {
-    // 缺省：default 主题、全部频道；hours 与时效硬闸共用 HotNewsTopicFreshness
+    // 缺省：当前用户热点主题、全部频道；hours 与时效硬闸共用 HotNewsTopicFreshness
     HotNewsFetchStartRequest req = body == null ? new HotNewsFetchStartRequest() : body;
-    String themeId = req.getThemeId() == null || req.getThemeId().isBlank()
-        ? HotNewsFetchKeys.DEFAULT_THEME_ID
-        : req.getThemeId();
+    String themeId = resolveFetchThemeId(req.getThemeId());
+    content.assertThemeEnabled(themeId);
     List<String> channelIds = req.getChannelIds() == null ? List.of() : req.getChannelIds();
     int hours = req.getHours() == null ? HotNewsTopicFreshness.windowHours() : req.getHours();
     return ApiResult.ok(hotNews.startFetch(
         themeId, channelIds, hours, fetchInputEnricher.enrich(themeId, channelIds, hours)));
+  }
+
+  /**
+   * 解析抓取主题：显式 id 优先，否则取当前用户第一个热点主题。
+   *
+   * @param requestedThemeId 请求中的主题 id
+   * @return 可用主题 id
+   */
+  private String resolveFetchThemeId(String requestedThemeId) {
+    if (StrUtil.isNotBlank(requestedThemeId)) {
+      return requestedThemeId.trim();
+    }
+    List<ContentThemeView> themes = content.listThemes(ContentModeIds.HOT_NEWS_CODE);
+    if (CollUtil.isEmpty(themes) || themes.get(0) == null || StrUtil.isBlank(themes.get(0).getId())) {
+      throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "请先完成工作区初始化或指定 themeId", 400);
+    }
+    return themes.get(0).getId();
   }
 
   /**
@@ -101,6 +122,9 @@ public class HotNewsFetchController {
   public ApiResult<List<HotNewsItemView>> items(
       @RequestParam(required = false) String themeId,
       @RequestParam(defaultValue = "50") int limit) {
+    if (StrUtil.isNotBlank(themeId)) {
+      content.assertThemeActive(themeId);
+    }
     return ApiResult.ok(hotNews.listItems(themeId, limit));
   }
 

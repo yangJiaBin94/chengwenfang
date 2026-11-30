@@ -6,7 +6,6 @@ import cn.dev33.satoken.router.SaRouter;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.StrUtil;
 import com.chengwenfang.identity.facade.constant.AuthPermissions;
-import com.chengwenfang.identity.facade.enums.UserRole;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -15,7 +14,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Sa-Token 拦截：API 始终强制登录与写权限。
+ * Sa-Token 拦截：API 强制登录与写权限；管理员无内容上帝视角，仅用户管理接口特权。
  */
 @Configuration
 public class SaTokenConfigure implements WebMvcConfigurer {
@@ -45,7 +44,7 @@ public class SaTokenConfigure implements WebMvcConfigurer {
                   // 用户管理：读写均需 user:manage（种子上挂在 ADMIN）
                   SaRouter.match("/api/users", "/api/users/**")
                       .check(router -> StpUtil.checkPermission(AuthPermissions.USER_MANAGE));
-                  // 写操作：设置类需 settings:write；其余需 work:write（ADMIN 角色一并放行）
+                  // 写操作：设置/发布需 settings:write；其余需 work:write（按本人数据隔离）
                   SaRouter.match(SaHttpMethod.POST, SaHttpMethod.PUT, SaHttpMethod.PATCH, SaHttpMethod.DELETE)
                       .match("/api/**")
                       .notMatch(
@@ -58,14 +57,10 @@ public class SaTokenConfigure implements WebMvcConfigurer {
                           "/actuator/**")
                       .check(
                           router -> {
-                            if (StpUtil.hasRole(UserRole.ADMIN.getValue())) {
-                              return;
-                            }
                             String path = currentPath();
-                            // 设置与发布凭证仅管理员；其余写操作需 work:write
                             if (StrUtil.startWith(path, "/api/settings")
                                 || StrUtil.startWith(path, "/api/publishing")) {
-                              StpUtil.checkRole(UserRole.ADMIN.getValue());
+                              StpUtil.checkPermission(AuthPermissions.SETTINGS_WRITE);
                             } else {
                               StpUtil.checkPermission(AuthPermissions.WORK_WRITE);
                             }

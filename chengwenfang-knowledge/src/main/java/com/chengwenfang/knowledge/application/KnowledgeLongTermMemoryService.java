@@ -295,14 +295,11 @@ public class KnowledgeLongTermMemoryService {
   }
 
   /**
-   * 非管理员列表按当前用户过滤记忆。
+   * 列表按当前用户过滤记忆（含管理员）。
    *
    * @param query 记忆查询
    */
   private void applyOwnerFilter(LambdaQueryWrapper<KnowledgeMemoryEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");

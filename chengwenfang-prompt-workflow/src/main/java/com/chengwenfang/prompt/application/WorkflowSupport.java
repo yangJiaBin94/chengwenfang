@@ -6,7 +6,6 @@ import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.common.IdsUtil;
 import com.chengwenfang.identity.facade.OwnerScope;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import com.chengwenfang.prompt.domain.entity.WorkflowAlertEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowDefinitionEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowDraftEntity;
@@ -65,7 +64,7 @@ public class WorkflowSupport {
   }
 
   /**
-   * 加载可读工作流：本人或种子管理员平台种子；写操作仍用 {@link #require}。
+   * 加载可读工作流：仅本人；写操作仍用 {@link #require}。
    *
    * @param id 工作流定义主键
    * @return 定义实体
@@ -76,14 +75,7 @@ public class WorkflowSupport {
     if (def == null) {
       throw new BusinessException(ErrorCodes.WORKFLOW_NOT_FOUND, "工作流不存在：" + id, 404);
     }
-    String ownerId = StrUtil.blankToDefault(def.getOwnerUserId(), SeedUserIds.ADMIN);
-    if (SeedUserIds.ADMIN.equals(ownerId)) {
-      if (ownerScope.currentOwnerUserId().isEmpty()) {
-        throw new BusinessException(ErrorCodes.UNAUTHORIZED, "请先登录", 401);
-      }
-      return def;
-    }
-    ownerScope.assertCanAccess(ownerId);
+    ownerScope.assertCanAccess(def.getOwnerUserId());
     return def;
   }
 

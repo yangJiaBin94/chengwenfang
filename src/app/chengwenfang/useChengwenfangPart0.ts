@@ -118,7 +118,7 @@ export function useChengwenfangPart0() {
       modeId: "course_system",
       modeName: "课程体系教学模式",
       modeCode: "course_system",
-      themeId: "theme-ai-self-study-zero",
+      themeId: "",
       themeName: "0 基础 AI 自学",
       themeCode: "ai_self_study_zero",
     },
@@ -141,12 +141,8 @@ export function useChengwenfangPart0() {
   const [deletedThemes, setDeletedThemes] = useState<ContentThemeData[]>([]);
   const [themeDeletedNotice, setThemeDeletedNotice] = useState("");
   const [hotNewsThemes, setHotNewsThemes] = useState<ContentThemeData[]>([]);
-  const [selectedThemeId, setSelectedThemeId] = useState(
-    "theme-ai-self-study-zero",
-  );
-  const [selectedHotNewsThemeId, setSelectedHotNewsThemeId] = useState(
-    "theme-ai-frontier",
-  );
+  const [selectedThemeId, setSelectedThemeId] = useState("");
+  const [selectedHotNewsThemeId, setSelectedHotNewsThemeId] = useState("");
   const [themeWizardOpen, setThemeWizardOpen] = useState(false);
   const [themeWizardResumeId, setThemeWizardResumeId] = useState<string | null>(
     null,
@@ -300,12 +296,19 @@ export function useChengwenfangPart0() {
           }),
         );
         setHotNewsThemes(hotNewsActive);
+        setSelectedThemeId((current) => {
+          if (active.some((theme) => theme.id === current)) {
+            return current;
+          }
+          const enabled = active.find((theme) => theme.status === "enabled");
+          return enabled?.id || active[0]?.id || "";
+        });
         setSelectedHotNewsThemeId((current) => {
           if (hotNewsActive.some((theme) => theme.id === current)) {
             return current;
           }
           const enabled = hotNewsActive.find((theme) => theme.status === "enabled");
-          return enabled?.id || hotNewsActive[0]?.id || "theme-ai-frontier";
+          return enabled?.id || hotNewsActive[0]?.id || "";
         });
       })
       .catch(() => {

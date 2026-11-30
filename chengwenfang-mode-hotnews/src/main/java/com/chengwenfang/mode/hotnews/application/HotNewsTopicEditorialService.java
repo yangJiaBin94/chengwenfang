@@ -8,6 +8,8 @@ import com.chengwenfang.ai.facade.AiVisionFacade;
 import com.chengwenfang.ai.facade.constant.ModelCallScenes;
 import com.chengwenfang.ai.facade.dto.request.VisionCompleteRequest;
 import com.chengwenfang.ai.facade.dto.view.VisionCompleteResult;
+import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
+import com.chengwenfang.identity.facade.OwnerScope;
 import com.chengwenfang.mode.hotnews.application.editorial.TopicEditorialBatchRequest;
 import com.chengwenfang.mode.hotnews.application.prompt.TopicEditorialPrompts;
 import com.chengwenfang.mode.hotnews.application.editorial.TopicEditorialBatchResponse;
@@ -38,6 +40,8 @@ public class HotNewsTopicEditorialService {
   private static final Pattern LATIN = Pattern.compile("[A-Za-z]");
   private final TopicClusterMapper topicMapper;
   private final AiVisionFacade ai;
+  /** 用户级数据范围。 */
+  private final OwnerScope ownerScope;
 
   /**
    * 对主题下高分可见选题做中文标题/速览提炼；已提炼且源未变则跳过。
@@ -49,7 +53,7 @@ public class HotNewsTopicEditorialService {
     if (StrUtil.isBlank(themeId)) {
       return 0;
     }
-    List<TopicClusterEntity> radar = topicMapper.selectList(
+    LambdaQueryWrapper<TopicClusterEntity> radarQuery =
         new LambdaQueryWrapper<TopicClusterEntity>()
             .eq(TopicClusterEntity::getThemeId, themeId)
             .ne(TopicClusterEntity::getStatus, "expired")
@@ -57,7 +61,10 @@ public class HotNewsTopicEditorialService {
             .orderByDesc(TopicClusterEntity::getUpdatedAt)
             .orderByAsc(TopicClusterEntity::getTitle)
             .orderByAsc(TopicClusterEntity::getId)
-            .last("LIMIT " + RADAR_LIMIT));
+            .last("LIMIT " + RADAR_LIMIT);
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        radarQuery, ownerScope, TopicClusterEntity::getOwnerUserId);
+    List<TopicClusterEntity> radar = topicMapper.selectList(radarQuery);
     if (radar.isEmpty()) {
       return 0;
     }

@@ -113,6 +113,8 @@ public final class ErrorCodes {
   public static final String INVALID_ROLE = "invalid_role";
   /** 当前密码不正确。 */
   public static final String CURRENT_PASSWORD_INVALID = "current_password_invalid";
+  /** 首次登录工作区种子初始化失败。 */
+  public static final String WORKSPACE_SEED_FAILED = "workspace_seed_failed";
 
   private ErrorCodes() {}
 }

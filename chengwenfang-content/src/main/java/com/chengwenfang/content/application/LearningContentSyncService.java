@@ -7,19 +7,23 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.IdsUtil;
 import com.chengwenfang.content.domain.entity.ArticleEntity;
+import com.chengwenfang.content.domain.entity.ContentThemeEntity;
 import com.chengwenfang.content.domain.entity.CourseEntity;
 import com.chengwenfang.content.domain.entity.CourseOutputSourceEntity;
 import com.chengwenfang.content.domain.entity.CourseSeriesEntity;
 import com.chengwenfang.content.domain.entity.MediaAssetEntity;
 import com.chengwenfang.content.domain.entity.WorkOutputEntity;
+import com.chengwenfang.content.facade.constant.ContentModeIds;
 import com.chengwenfang.content.facade.constant.CourseOutputChannels;
 import com.chengwenfang.content.facade.constant.MediaOrigins;
 import com.chengwenfang.content.facade.dto.view.CourseMediaView;
 import com.chengwenfang.content.facade.dto.view.SyncLearningContentView;
+import com.chengwenfang.content.infrastructure.mapper.ContentThemeMapper;
 import com.chengwenfang.content.infrastructure.mapper.CourseOutputSourceMapper;
 import com.chengwenfang.content.infrastructure.mapper.CourseSeriesMapper;
 import com.chengwenfang.content.infrastructure.mapper.MediaAssetMapper;
 import com.chengwenfang.content.infrastructure.mapper.WorkOutputMapper;
+import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.file.facade.FileFacade;
 import com.chengwenfang.file.facade.dto.view.FileView;
 import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
@@ -52,6 +56,8 @@ public class LearningContentSyncService {
   private final CourseShellService shell;
   private final ContentEntityUtil support;
   private final OwnerScope ownerScope;
+  /** 解析当前用户课程主题。 */
+  private final ContentThemeMapper themeMapper;
 
   public LearningContentSyncService(
       CourseStore courseStore,
@@ -65,7 +71,8 @@ public class LearningContentSyncService {
       ObjectMapper objectMapper,
       CourseShellService shell,
       ContentEntityUtil support,
-      OwnerScope ownerScope) {
+      OwnerScope ownerScope,
+      ContentThemeMapper themeMapper) {
     this.courseStore = courseStore;
     this.courseSeriesMapper = courseSeriesMapper;
     this.mediaAssetMapper = mediaAssetMapper;
@@ -78,6 +85,7 @@ public class LearningContentSyncService {
     this.shell = shell;
     this.support = support;
     this.ownerScope = ownerScope;
+    this.themeMapper = themeMapper;
   }
 
   /**
@@ -136,8 +144,9 @@ public class LearningContentSyncService {
         course.setProgress(number.intValue());
       }
       if (row.get("series") != null) {
-        course.setSeriesId(ensureSeriesId(String.valueOf(row.get("series")), ContentViewMapper.DEFAULT_THEME_ID));
-        course.setThemeId(ContentViewMapper.DEFAULT_THEME_ID);
+        String courseThemeId = requireCurrentCourseThemeId();
+        course.setSeriesId(ensureSeriesId(String.valueOf(row.get("series")), courseThemeId));
+        course.setThemeId(courseThemeId);
       }
       course.setUpdatedAt(now);
       courseStore.updateById(course);
@@ -346,7 +355,26 @@ public class LearningContentSyncService {
    * @return 系列 id；名为空时 null
    */
   public String ensureSeriesId(String seriesName) {
-    return ensureSeriesId(seriesName, ContentViewMapper.DEFAULT_THEME_ID);
+    return ensureSeriesId(seriesName, requireCurrentCourseThemeId());
+  }
+
+  /**
+   * 当前用户课程体系主题 id（失败封闭）。
+   *
+   * @return 主题 id
+   */
+  private String requireCurrentCourseThemeId() {
+    LambdaQueryWrapper<ContentThemeEntity> query = new LambdaQueryWrapper<ContentThemeEntity>()
+        .eq(ContentThemeEntity::getModeCode, ContentModeIds.COURSE_SYSTEM_CODE)
+        .orderByAsc(ContentThemeEntity::getSortOrder)
+        .orderByAsc(ContentThemeEntity::getCreatedAt)
+        .last("LIMIT 1");
+    OwnerScopeQueryHelper.applyOwnerEquals(query, ownerScope, ContentThemeEntity::getOwnerUserId);
+    ContentThemeEntity theme = themeMapper.selectOne(query);
+    if (theme == null || StrUtil.isBlank(theme.getId())) {
+      throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "请先完成工作区初始化", 400);
+    }
+    return theme.getId();
   }
 
   /**
@@ -361,7 +389,7 @@ public class LearningContentSyncService {
       return null;
     }
     String resolvedThemeId = themeId == null || themeId.isBlank()
-        ? ContentViewMapper.DEFAULT_THEME_ID
+        ? requireCurrentCourseThemeId()
         : themeId;
     LambdaQueryWrapper<CourseSeriesEntity> existingQuery = new LambdaQueryWrapper<CourseSeriesEntity>()
         .eq(CourseSeriesEntity::getThemeId, resolvedThemeId)

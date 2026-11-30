@@ -1,6 +1,8 @@
 package com.chengwenfang.app.adapter.web.identity;
 
 import com.chengwenfang.app.application.identity.MeAvatarService;
+import com.chengwenfang.app.bootstrap.UserWorkspaceSeedService;
+import com.chengwenfang.app.bootstrap.WorkspaceSeedStatusView;
 import com.chengwenfang.common.ApiResult;
 import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
@@ -133,6 +135,7 @@ public class AuthController {
 class MeController {
   private final AuthFacade authFacade;
   private final MeAvatarService meAvatarService;
+  private final UserWorkspaceSeedService workspaceSeedService;
 
   /**
    * 当前登录用户。
@@ -146,7 +149,34 @@ class MeController {
     if (user == null) {
       throw new BusinessException(ErrorCodes.UNAUTHORIZED, "请先登录", 401);
     }
+    // 已标记完成时走一次 status：误标会清标记，保证门禁与基线一致
+    if (user.isWorkspaceSeeded()) {
+      workspaceSeedService.status();
+      user = authFacade.currentUser();
+    }
     return ApiResult.ok(user);
+  }
+
+  /**
+   * 查询工作区种子进度。
+   *
+   * @return 状态
+   */
+  @GetMapping("/me/workspace-seed")
+  @Operation(summary = "工作区种子状态")
+  public ApiResult<WorkspaceSeedStatusView> workspaceSeedStatus() {
+    return ApiResult.ok(workspaceSeedService.status());
+  }
+
+  /**
+   * 执行工作区种子初始化（幂等）。
+   *
+   * @return 最终状态
+   */
+  @PostMapping("/me/workspace-seed")
+  @Operation(summary = "执行工作区种子初始化")
+  public ApiResult<WorkspaceSeedStatusView> runWorkspaceSeed() {
+    return ApiResult.ok(workspaceSeedService.run());
   }
 
   /**

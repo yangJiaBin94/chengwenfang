@@ -13,6 +13,23 @@ export type CurrentUser = {
   avatarUrl?: string | null;
   roles: string[];
   permissions: string[];
+  /** 工作区种子是否已初始化。 */
+  workspaceSeeded: boolean;
+};
+
+/** 工作区种子单步。 */
+export type WorkspaceSeedStep = {
+  key: string;
+  label: string;
+  status: "pending" | "running" | "done" | "failed" | "skipped" | string;
+  message?: string | null;
+};
+
+/** 工作区种子状态。 */
+export type WorkspaceSeedStatus = {
+  seeded: boolean;
+  running: boolean;
+  steps: WorkspaceSeedStep[];
 };
 
 /** 用户管理列表项。 */
@@ -161,6 +178,24 @@ export async function fetchMe(): Promise<CurrentUser | null> {
     return null;
   }
   return unwrapApiResult<CurrentUser | null>(response);
+}
+
+/** 查询工作区种子进度。 */
+export async function fetchWorkspaceSeedStatus(): Promise<WorkspaceSeedStatus> {
+  const response = await fetch("/api/me/workspace-seed", {
+    headers: withAuthHeaders(),
+    cache: "no-store",
+  });
+  return unwrapApiResult<WorkspaceSeedStatus>(response);
+}
+
+/** 执行工作区种子初始化（可能较久）。 */
+export async function runWorkspaceSeed(): Promise<WorkspaceSeedStatus> {
+  const response = await fetch("/api/me/workspace-seed", {
+    method: "POST",
+    headers: withAuthHeaders(),
+  });
+  return unwrapApiResult<WorkspaceSeedStatus>(response);
 }
 
 /**

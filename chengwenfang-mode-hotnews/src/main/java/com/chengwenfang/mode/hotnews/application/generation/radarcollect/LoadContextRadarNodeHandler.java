@@ -12,7 +12,6 @@ import com.chengwenfang.content.facade.dto.view.ContentThemeView;
 import com.chengwenfang.content.facade.dto.view.ThemeCollectStrategyView;
 import com.chengwenfang.content.facade.dto.view.ThemeCoreIntentView;
 import com.chengwenfang.mode.hotnews.facade.HotNewsFacade;
-import com.chengwenfang.sourcing.facade.constant.HotNewsFetchKeys;
 import com.chengwenfang.infra.config.ChengwenfangProperties;
 import com.chengwenfang.prompt.facade.dto.view.PromptPackPromptBindingView;
 import com.chengwenfang.prompt.facade.enums.HotNewsRadarCollectNodeType;
@@ -50,7 +49,7 @@ public class LoadContextRadarNodeHandler implements RadarCollectNodeHandler {
       String nodeName) {
     String themeId = stringVal(lightState.get(RadarCollectGraphStateKeys.THEME_ID));
     if (StrUtil.isBlank(themeId)) {
-      themeId = HotNewsFetchKeys.DEFAULT_THEME_ID;
+      throw new IllegalStateException("雷达采集缺少 themeId");
     }
     session.setThemeId(themeId);
     session.setFetchRunId(stringVal(lightState.get(RadarCollectGraphStateKeys.FETCH_RUN_ID)));

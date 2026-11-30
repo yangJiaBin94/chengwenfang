@@ -7,6 +7,7 @@ import com.chengwenfang.content.domain.entity.ArticleEntity;
 import com.chengwenfang.content.domain.entity.CourseEntity;
 import com.chengwenfang.content.domain.entity.CourseOutputSourceEntity;
 import com.chengwenfang.content.domain.entity.MediaAssetEntity;
+import com.chengwenfang.content.facade.constant.ContentModeIds;
 import com.chengwenfang.content.facade.dto.view.ContentModeView;
 import com.chengwenfang.content.facade.dto.view.ContentThemeView;
 import com.chengwenfang.content.facade.dto.view.CourseContentView;
@@ -65,8 +66,10 @@ public class CourseContentViewService {
     }
     String resolvedThemeId = theme.getId();
     // 热点主题无课程列表；课程体系主题按 theme_id 过滤
-    boolean isHotNews = ContentViewMapper.HOT_NEWS_THEME_ID.equals(resolvedThemeId)
-        || "ai_frontier".equals(theme.getCode());
+    boolean isHotNews = ContentModeIds.isHotNews(theme.getModeCode(), theme.getModeId())
+        || "ai_frontier".equals(theme.getCode())
+        || (resolvedThemeId != null
+            && resolvedThemeId.startsWith(ContentViewMapper.HOT_NEWS_THEME_ID));
     List<CourseView> courses = isHotNews ? List.of() : lessons.listCourses(resolvedThemeId);
     // 统计已人工审核的课程数
     int reviewed = 0;

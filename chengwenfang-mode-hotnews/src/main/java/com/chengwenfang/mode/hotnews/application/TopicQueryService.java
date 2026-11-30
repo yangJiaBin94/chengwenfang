@@ -99,14 +99,18 @@ public class TopicQueryService {
     // 在 refresh 改 updatedAt 之前锁定「最新批次」：取 radar_rank=1 的最新一条
     String latestRadarBatchId = null;
     if (StrUtil.isNotBlank(themeId) && (StrUtil.isBlank(status))) {
-      TopicClusterEntity batchSeed = topicMapper.selectOne(new LambdaQueryWrapper<TopicClusterEntity>()
-          .eq(TopicClusterEntity::getThemeId, themeId)
-          .eq(TopicClusterEntity::getRadarRank, 1)
-          .isNotNull(TopicClusterEntity::getRadarBatchId)
-          .ne(TopicClusterEntity::getRadarBatchId, "")
-          .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED)
-          .orderByDesc(TopicClusterEntity::getUpdatedAt)
-          .last("LIMIT 1"));
+      LambdaQueryWrapper<TopicClusterEntity> batchSeedQuery =
+          new LambdaQueryWrapper<TopicClusterEntity>()
+              .eq(TopicClusterEntity::getThemeId, themeId)
+              .eq(TopicClusterEntity::getRadarRank, 1)
+              .isNotNull(TopicClusterEntity::getRadarBatchId)
+              .ne(TopicClusterEntity::getRadarBatchId, "")
+              .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED)
+              .orderByDesc(TopicClusterEntity::getUpdatedAt)
+              .last("LIMIT 1");
+      OwnerScopeQueryHelper.applyOwnerEquals(
+          batchSeedQuery, ownerScope, TopicClusterEntity::getOwnerUserId);
+      TopicClusterEntity batchSeed = topicMapper.selectOne(batchSeedQuery);
       if (batchSeed != null) {
         latestRadarBatchId = batchSeed.getRadarBatchId();
       }
@@ -588,15 +592,19 @@ public class TopicQueryService {
     if (StrUtil.isNotBlank(channelId)) {
       SourceChannelEntity channel = channelMapper.selectById(channelId);
       if (channel != null) {
+        ownerScope.assertCanAccess(channel.getOwnerUserId());
         queries.addAll(channels.parseConfig(channel).resolveQueries());
       }
     }
     if (queries.isEmpty() && StrUtil.isNotBlank(themeId)) {
-      List<SourceChannelEntity> themeChannels = channelMapper.selectList(
+      LambdaQueryWrapper<SourceChannelEntity> channelQuery =
           new LambdaQueryWrapper<SourceChannelEntity>()
               .eq(SourceChannelEntity::getThemeId, themeId)
               .isNull(SourceChannelEntity::getDeletedAt)
-              .eq(SourceChannelEntity::getEnabled, true));
+              .eq(SourceChannelEntity::getEnabled, true);
+      OwnerScopeQueryHelper.applyOwnerEquals(
+          channelQuery, ownerScope, SourceChannelEntity::getOwnerUserId);
+      List<SourceChannelEntity> themeChannels = channelMapper.selectList(channelQuery);
       for (SourceChannelEntity channel : themeChannels) {
         if (channel == null) {
           continue;

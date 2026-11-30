@@ -3,6 +3,7 @@ import { AUTH_SESSION_EXPIRED_EVENT } from "../../shared/api/http";
 import { clearStoredToken, fetchAuthStatus, fetchMe, getStoredToken, type CurrentUser } from "./api";
 import { AuthUserContext } from "./AuthUserContext";
 import { LoginPage } from "./LoginPage";
+import { WorkspaceSeedPage } from "./WorkspaceSeedPage";
 
 type Props = {
   children: ReactNode;
@@ -11,10 +12,11 @@ type Props = {
 type GateState =
   | { kind: "booting" }
   | { kind: "open"; user: CurrentUser | null }
+  | { kind: "seed"; user: CurrentUser }
   | { kind: "login"; registerEnabled: boolean };
 
 /**
- * 鉴权门禁：未登录一律展示登录页；会话 401 失效时立即卸子树回登录，挡住后续裸请求。
+ * 鉴权门禁：未登录一律展示登录页；未初始化工作区进种子进度页；会话 401 失效时回登录。
  */
 export function AuthGate({ children }: Props) {
   const [state, setState] = useState<GateState>({ kind: "booting" });
@@ -54,17 +56,18 @@ export function AuthGate({ children }: Props) {
           setState({ kind: "login", registerEnabled: status.registerEnabled });
           return;
         }
+        // 失败封闭：仅明确已初始化才进首页
+        if (me.workspaceSeeded !== true) {
+          setState({ kind: "seed", user: me });
+          return;
+        }
         setState({ kind: "open", user: me });
       } catch {
         if (cancelled) {
           return;
         }
-        // 后端短暂不可达：有 token 先放行；无 token 进登录页
-        if (getStoredToken()) {
-          setState({ kind: "open", user: null });
-        } else {
-          setState({ kind: "login", registerEnabled: registerEnabledRef.current });
-        }
+        // 失败封闭：后端不可达时不放行业务页，避免跳过种子门禁
+        setState({ kind: "login", registerEnabled: registerEnabledRef.current });
       }
     })();
     return () => {
@@ -81,8 +84,16 @@ export function AuthGate({ children }: Props) {
     if (!me) {
       return;
     }
-    setState((previous) => (previous.kind === "open" ? { kind: "open", user: me } : previous));
+    if (me.workspaceSeeded !== true) {
+      setState({ kind: "seed", user: me });
+      return;
+    }
+    setState({ kind: "open", user: me });
   }, []);
+
+  const onSeedComplete = useCallback(() => {
+    void refreshUser();
+  }, [refreshUser]);
 
   if (state.kind === "booting") {
     return (
@@ -98,6 +109,14 @@ export function AuthGate({ children }: Props) {
         registerEnabled={state.registerEnabled}
         onSuccess={() => setNonce((value) => value + 1)}
       />
+    );
+  }
+
+  if (state.kind === "seed") {
+    return (
+      <AuthUserContext.Provider value={{ user: state.user, setUser, refreshUser }}>
+        <WorkspaceSeedPage onComplete={onSeedComplete} />
+      </AuthUserContext.Provider>
     );
   }
 

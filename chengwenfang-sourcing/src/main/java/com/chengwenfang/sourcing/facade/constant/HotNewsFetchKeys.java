@@ -8,10 +8,6 @@ public final class HotNewsFetchKeys {
 
   /** 入参：主题 ID。 */
   public static final String THEME_ID = "themeId";
-  /**
-   * 入参缺省主题（须已存在于 content_themes；与内容域种子主题同 id，满足 theme_id FK）。
-   */
-  public static final String DEFAULT_THEME_ID = "theme-ai-self-study-zero";
   /** 入参：渠道 ID 列表。 */
   public static final String CHANNEL_IDS = "channelIds";
   /** 入参：回溯小时。 */

@@ -391,15 +391,11 @@ public class HybridRetriever {
   }
 
   /**
-   * 检索侧所属用户：鉴权开启且非管理员时收窄；管理员/鉴权关闭不过滤。
+   * 检索侧所属用户：始终收窄到当前用户；无身份用不可命中占位。
    *
-   * @return owner id；空串表示不限
+   * @return owner id
    */
   private String retrievalOwnerUserId() {
-    if (ownerScope.currentUserIsAdmin()) {
-      return "";
-    }
-    // 无身份时用不可能命中的占位，避免回落管理员向量
     return ownerScope.currentOwnerUserId().orElse("__no_owner__");
   }
 

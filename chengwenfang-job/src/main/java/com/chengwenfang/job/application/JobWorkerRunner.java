@@ -1,5 +1,6 @@
 package com.chengwenfang.job.application;
 
+import cn.hutool.core.util.StrUtil;
 import com.chengwenfang.identity.facade.OwnerContext;
 import com.chengwenfang.infra.config.ChengwenfangProperties;
 import com.chengwenfang.job.domain.entity.JobEntity;
@@ -206,6 +207,19 @@ public class JobWorkerRunner {
    * @param typedSlot 本任务占用的分类型信号量
    */
   private void runJob(JobEntity job, JobExecutionContext context, Semaphore typedSlot) {
+    // 脏快照无 owner：失败封闭，禁止回落管理员租户
+    if (StrUtil.isBlank(job.getOwnerUserId())) {
+      try {
+        jobs.fail(job.getId(), "missing_owner", "任务缺少所属用户");
+      } catch (Exception ignored) {
+        // ignore secondary failure
+      } finally {
+        inFlight.remove(job.getId());
+        typedSlot.release();
+        overallSlots.release();
+      }
+      return;
+    }
     // 按任务快照恢复所属用户，供 AI 配置等用户级资源解析
     OwnerContext.runAs(job.getOwnerUserId(), () -> runJobWithOwner(job, context, typedSlot));
   }

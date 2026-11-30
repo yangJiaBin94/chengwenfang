@@ -4,6 +4,8 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.chengwenfang.common.BusinessException;
+import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.common.JacksonJsonSupport;
 import com.chengwenfang.content.application.ContentEntityUtil;
 import com.chengwenfang.content.application.CourseCurriculumStore;
@@ -22,6 +24,8 @@ import com.chengwenfang.content.facade.spi.ThemeListMetricsContributor;
 import com.chengwenfang.content.infrastructure.mapper.ContentModeMapper;
 import com.chengwenfang.content.infrastructure.mapper.ContentThemeMapper;
 import com.chengwenfang.content.infrastructure.mapper.CourseSeriesMapper;
+import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
+import com.chengwenfang.identity.facade.OwnerScope;
 import com.chengwenfang.job.facade.JobFacade;
 import com.chengwenfang.job.facade.constant.JobTypes;
 import com.chengwenfang.job.facade.dto.view.JobView;
@@ -52,6 +56,8 @@ public class ContentThemeViewAssembler {
   private final ThemeProfileStore profileStore;
   private final CourseCurriculumStore curriculumStore;
   private final JobFacade jobs;
+  /** 用户级数据范围。 */
+  private final OwnerScope ownerScope;
   /** 模式层贡献的主题列表附加指标（可空列表）。 */
   private final List<ThemeListMetricsContributor> metricsContributors;
   private final JacksonJsonSupport json;
@@ -64,6 +70,7 @@ public class ContentThemeViewAssembler {
    * @param profileStore          主题画像
    * @param curriculumStore       课表草案
    * @param jobs                  任务门面
+   * @param ownerScope            用户级数据范围
    * @param metricsContributors   主题列表指标 SPI（如热点来源/候选计数）
    * @param objectMapper          Jackson
    * @param support               内容工具（writeJson 回退）
@@ -76,6 +83,7 @@ public class ContentThemeViewAssembler {
       ThemeProfileStore profileStore,
       CourseCurriculumStore curriculumStore,
       JobFacade jobs,
+      OwnerScope ownerScope,
       List<ThemeListMetricsContributor> metricsContributors,
       ObjectMapper objectMapper,
       ContentEntityUtil support) {
@@ -86,6 +94,7 @@ public class ContentThemeViewAssembler {
     this.profileStore = profileStore;
     this.curriculumStore = curriculumStore;
     this.jobs = jobs;
+    this.ownerScope = ownerScope;
     this.metricsContributors =
         metricsContributors == null ? List.of() : List.copyOf(metricsContributors);
     this.json = new JacksonJsonSupport(objectMapper);
@@ -109,14 +118,16 @@ public class ContentThemeViewAssembler {
       return staticModesFallback();
     }
     List<String> modeCodes = modes.stream().map(ContentModeEntity::getCode).toList();
-    List<ContentThemeEntity> themes = contentThemeMapper.selectList(new LambdaQueryWrapper<ContentThemeEntity>()
+    LambdaQueryWrapper<ContentThemeEntity> themeQuery = new LambdaQueryWrapper<ContentThemeEntity>()
         .in(ContentThemeEntity::getModeCode, modeCodes)
         .in(ContentThemeEntity::getStatus,
             ContentThemeStatus.DRAFT.getValue(),
             ContentThemeStatus.READY_FOR_REVIEW.getValue(),
             ContentThemeStatus.ENABLED.getValue())
         .orderByAsc(ContentThemeEntity::getSortOrder)
-        .orderByAsc(ContentThemeEntity::getCreatedAt));
+        .orderByAsc(ContentThemeEntity::getCreatedAt);
+    OwnerScopeQueryHelper.applyOwnerEquals(themeQuery, ownerScope, ContentThemeEntity::getOwnerUserId);
+    List<ContentThemeEntity> themes = contentThemeMapper.selectList(themeQuery);
     Map<String, ContentModeEntity> modesByCode = modes.stream()
         .collect(Collectors.toMap(ContentModeEntity::getCode, mode -> mode, (a, b) -> a, LinkedHashMap::new));
     Map<String, List<ContentThemeView>> themesByMode = toThemeViewsGrouped(themes, modesByCode);
@@ -165,30 +176,71 @@ public class ContentThemeViewAssembler {
    * @return 固定两项模式
    */
   public List<ContentModeView> staticModesFallback() {
+    // 仅回退模式壳，不嵌入全局种子主题 id，避免未种子用户看到管理员主题
     List<ContentModeView> modes = new ArrayList<>();
-    modes.add(courseSystemMode());
-    modes.add(hotNewsMode());
+    modes.add(ContentModeView.builder()
+        .id(ContentModeIds.COURSE_SYSTEM_CODE)
+        .code(ContentModeIds.COURSE_SYSTEM_CODE)
+        .name("课程体系教学模式")
+        .description("围绕主题规划、生成和维护系列课程内容。")
+        .status("enabled")
+        .themes(List.of())
+        .build());
+    modes.add(ContentModeView.builder()
+        .id(ContentModeIds.HOT_NEWS_CODE)
+        .code(ContentModeIds.HOT_NEWS_CODE)
+        .name("热点资讯模式")
+        .description("从多来源发现热点，沉淀为值得深入写作的选题。")
+        .status("enabled")
+        .themes(List.of())
+        .build());
     return modes;
   }
 
   /**
-   * 按 themeId/code 解析主题；未知时回退课程体系默认主题。
+   * 按 themeId/code 解析主题；空 id 取当前用户第一个课程主题。
    *
-   * @param themeId 主题 id 或 code；空则用默认
+   * @param themeId 主题 id 或 code；空则取本人课程主题
    * @return 带 mode 信息的主题视图
    */
   public ContentThemeView resolveTheme(String themeId) {
-    String id = themeId == null || themeId.isBlank() ? DEFAULT_THEME_ID : themeId;
-    ContentThemeEntity entity = contentThemeMapper.selectById(id);
+    ContentThemeEntity entity = null;
+    String id = themeId == null ? "" : themeId.trim();
+    if (StrUtil.isBlank(id)) {
+      // 空参数：取本人课程体系主题，禁止回落管理员固定 id
+      LambdaQueryWrapper<ContentThemeEntity> firstCourseQuery =
+          new LambdaQueryWrapper<ContentThemeEntity>()
+              .eq(ContentThemeEntity::getModeCode, ContentModeIds.COURSE_SYSTEM_CODE)
+              .orderByAsc(ContentThemeEntity::getSortOrder)
+              .orderByAsc(ContentThemeEntity::getCreatedAt)
+              .last("LIMIT 1");
+      OwnerScopeQueryHelper.applyOwnerEquals(
+          firstCourseQuery, ownerScope, ContentThemeEntity::getOwnerUserId);
+      entity = contentThemeMapper.selectOne(firstCourseQuery);
+      if (entity == null) {
+        throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "主题不存在", 404);
+      }
+      id = entity.getId();
+    } else {
+      entity = contentThemeMapper.selectById(id);
+    }
+    // 点查命中但非本人：当作不存在，继续按 code / 本人列表解析（避免默认 id 越权 403）
+    if (entity != null && !ownedByCurrentUser(entity.getOwnerUserId())) {
+      entity = null;
+    }
     if (entity == null) {
       String code = id.replace('-', '_');
-      entity = contentThemeMapper.selectOne(new LambdaQueryWrapper<ContentThemeEntity>()
+      LambdaQueryWrapper<ContentThemeEntity> byCodeQuery = new LambdaQueryWrapper<ContentThemeEntity>()
           .eq(ContentThemeEntity::getCode, code)
-          .last("LIMIT 1"));
+          .last("LIMIT 1");
+      OwnerScopeQueryHelper.applyOwnerEquals(byCodeQuery, ownerScope, ContentThemeEntity::getOwnerUserId);
+      entity = contentThemeMapper.selectOne(byCodeQuery);
     }
     if (entity == null) {
       String hyphen = id.replace('_', '-');
-      for (ContentThemeEntity row : contentThemeMapper.selectList(null)) {
+      LambdaQueryWrapper<ContentThemeEntity> ownedQuery = new LambdaQueryWrapper<>();
+      OwnerScopeQueryHelper.applyOwnerEquals(ownedQuery, ownerScope, ContentThemeEntity::getOwnerUserId);
+      for (ContentThemeEntity row : contentThemeMapper.selectList(ownedQuery)) {
         if (id.equals(row.getId()) || id.equals(row.getCode())
             || codeEquals(row.getCode(), id) || codeEquals(row.getCode(), hyphen)) {
           entity = row;
@@ -223,11 +275,8 @@ public class ContentThemeViewAssembler {
         }
       }
     }
-    ContentThemeView fallback = courseSystemTheme();
-    fallback.setModeId(ContentModeIds.COURSE_SYSTEM_CODE);
-    fallback.setModeName("课程体系教学模式");
-    fallback.setModeCode("course_system");
-    return fallback;
+    // 失败封闭：不再回落全局默认主题视图
+    throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "主题不存在: " + id, 404);
   }
 
   /**
@@ -251,10 +300,17 @@ public class ContentThemeViewAssembler {
    */
   public ContentThemeView toThemeView(
       ContentThemeEntity theme, ContentModeEntity mode, ThemeCountBatch batch) {
-    long seriesCount = batch == null
-        ? courseSeriesMapper.selectCount(new LambdaQueryWrapper<CourseSeriesEntity>()
-            .eq(CourseSeriesEntity::getThemeId, theme.getId()))
-        : batch.seriesCount(theme.getId());
+    long seriesCount;
+    if (batch == null) {
+      LambdaQueryWrapper<CourseSeriesEntity> seriesQuery =
+          new LambdaQueryWrapper<CourseSeriesEntity>()
+              .eq(CourseSeriesEntity::getThemeId, theme.getId());
+      OwnerScopeQueryHelper.applyOwnerEquals(
+          seriesQuery, ownerScope, CourseSeriesEntity::getOwnerUserId);
+      seriesCount = courseSeriesMapper.selectCount(seriesQuery);
+    } else {
+      seriesCount = batch.seriesCount(theme.getId());
+    }
     long courseCount = batch == null
         ? courseStore.countByThemeId(theme.getId())
         : batch.courseCount(theme.getId());
@@ -321,8 +377,11 @@ public class ContentThemeViewAssembler {
    * @return 主题视图
    */
   public ContentThemeView courseSystemTheme() {
-    long seriesCount = courseSeriesMapper.selectCount(new LambdaQueryWrapper<CourseSeriesEntity>()
-        .eq(CourseSeriesEntity::getThemeId, DEFAULT_THEME_ID));
+    LambdaQueryWrapper<CourseSeriesEntity> seriesQuery = new LambdaQueryWrapper<CourseSeriesEntity>()
+        .eq(CourseSeriesEntity::getThemeId, DEFAULT_THEME_ID);
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        seriesQuery, ownerScope, CourseSeriesEntity::getOwnerUserId);
+    long seriesCount = courseSeriesMapper.selectCount(seriesQuery);
     long courseCount = courseStore.countByThemeId(DEFAULT_THEME_ID);
     long completedCount = courseStore.countCompletedByThemeId(DEFAULT_THEME_ID);
     return ContentThemeView.builder()
@@ -383,8 +442,11 @@ public class ContentThemeViewAssembler {
       return new ThemeCountBatch(
           seriesCounts, courseCounts, completedCounts, latestJobs, itemCounts, candidateCounts);
     }
-    List<CourseSeriesEntity> seriesRows = courseSeriesMapper.selectList(new LambdaQueryWrapper<CourseSeriesEntity>()
-        .in(CourseSeriesEntity::getThemeId, themeIds));
+    LambdaQueryWrapper<CourseSeriesEntity> seriesQuery = new LambdaQueryWrapper<CourseSeriesEntity>()
+        .in(CourseSeriesEntity::getThemeId, themeIds);
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        seriesQuery, ownerScope, CourseSeriesEntity::getOwnerUserId);
+    List<CourseSeriesEntity> seriesRows = courseSeriesMapper.selectList(seriesQuery);
     for (CourseSeriesEntity row : seriesRows) {
       seriesCounts.merge(row.getThemeId(), 1L, Long::sum);
     }
@@ -405,7 +467,9 @@ public class ContentThemeViewAssembler {
    * @return 热点主题为 true
    */
   private static boolean isHotNewsTheme(ContentThemeEntity theme, ContentModeEntity mode) {
-    if (theme != null && HOT_NEWS_THEME_ID.equals(theme.getId())) {
+    if (theme != null
+        && theme.getId() != null
+        && theme.getId().startsWith(HOT_NEWS_THEME_ID)) {
       return true;
     }
     String modeCode = mode != null ? mode.getCode() : (theme == null ? null : theme.getModeCode());
@@ -513,6 +577,19 @@ public class ContentThemeViewAssembler {
       return false;
     }
     return code.equals(raw) || code.replace('_', '-').equals(raw.replace('_', '-'));
+  }
+
+  /**
+   * 资源是否属于当前解析用户。
+   *
+   * @param resourceOwnerUserId 资源 owner
+   * @return 本人为 true
+   */
+  private boolean ownedByCurrentUser(String resourceOwnerUserId) {
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    return StrUtil.isNotBlank(ownerId)
+        && StrUtil.isNotBlank(resourceOwnerUserId)
+        && ownerId.equals(resourceOwnerUserId.trim());
   }
 
   /**

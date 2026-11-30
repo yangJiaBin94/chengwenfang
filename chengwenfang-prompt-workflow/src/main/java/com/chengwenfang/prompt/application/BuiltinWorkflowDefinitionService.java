@@ -4,7 +4,7 @@ import cn.hutool.core.convert.Convert;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.chengwenfang.common.IdsUtil;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
+import com.chengwenfang.identity.facade.OwnerScope;
 import com.chengwenfang.prompt.application.graphseed.CourseWorkflowGraphSeed;
 import com.chengwenfang.prompt.application.graphseed.HotNewsWorkflowGraphSeed;
 import com.chengwenfang.prompt.application.graphseed.RadarCollectWorkflowGraphSeed;
@@ -57,6 +57,8 @@ public class BuiltinWorkflowDefinitionService {
   private final WorkflowDefinitionService definitions;
   /** 共享工具。 */
   private final WorkflowSupport support;
+  /** 所属用户范围。 */
+  private final OwnerScope ownerScope;
 
   /**
    * 按名称解析课程相关 提示词包 id（委托 {@link BuiltinWorkflowSeeder}）。
@@ -88,17 +90,17 @@ public class BuiltinWorkflowDefinitionService {
    */
   @Transactional
   public void ensureBuiltin(String key, String name, String scene) {
-    // 平台种子挂种子管理员；按 (owner, key) 查，避免撞上普通用户同 key 行
+    // 挂当前 OwnerContext / 登录用户；按 (owner, key) 查
+    String ownerUserId = ownerScope.effectiveOwnerUserId();
     WorkflowDefinitionEntity existing = definitionMapper.selectOne(new LambdaQueryWrapper<WorkflowDefinitionEntity>()
         .eq(WorkflowDefinitionEntity::getWorkflowKey, key)
-        .eq(WorkflowDefinitionEntity::getOwnerUserId, SeedUserIds.ADMIN)
+        .eq(WorkflowDefinitionEntity::getOwnerUserId, ownerUserId)
         .last("LIMIT 1"));
     if (existing != null) {
       // 已有定义但缺草稿时补一行，避免编辑器打不开
       if (support.findDraft(existing.getId()) == null) {
         LocalDateTime now = LocalDateTime.now();
-        // 种子草稿归属与定义一致，避免登录态下写成当前用户
-        draftMapper.insert(seedDraft(existing.getId(), WorkflowSupport.emptyDefinition(existing), now));
+        draftMapper.insert(seedDraft(existing.getId(), WorkflowSupport.emptyDefinition(existing), now, ownerUserId));
       }
       if (StrUtil.isNotBlank(name) && !name.equals(existing.getName())) {
         existing.setName(name);
@@ -116,25 +118,27 @@ public class BuiltinWorkflowDefinitionService {
     def.setScene(scene);
     def.setStatus(WorkflowDefinitionStatus.ACTIVE.getValue());
     def.setOwner(WorkflowOwnerKeys.SYSTEM);
-    def.setOwnerUserId(SeedUserIds.ADMIN);
+    def.setOwnerUserId(ownerUserId);
     def.setPublishedVersionId(null);
     def.setCreatedAt(now);
     def.setUpdatedAt(now);
     definitionMapper.insert(def);
-    draftMapper.insert(seedDraft(def.getId(), WorkflowSupport.emptyDefinition(def), now));
+    draftMapper.insert(seedDraft(def.getId(), WorkflowSupport.emptyDefinition(def), now, ownerUserId));
   }
 
   /**
-   * 组装种子管理员归属的内置草稿行。
+   * 组装当前归属用户的内置草稿行。
    *
-   * @param workflowId 定义 id
-   * @param definition 图定义
-   * @param now        时间戳
+   * @param workflowId  定义 id
+   * @param definition  图定义
+   * @param now         时间戳
+   * @param ownerUserId 所属用户
    * @return 草稿实体
    */
-  private WorkflowDraftEntity seedDraft(String workflowId, Map<String, Object> definition, LocalDateTime now) {
+  private WorkflowDraftEntity seedDraft(
+      String workflowId, Map<String, Object> definition, LocalDateTime now, String ownerUserId) {
     WorkflowDraftEntity draft = support.newDraftEntity(workflowId, definition, 1, null, now);
-    draft.setOwnerUserId(SeedUserIds.ADMIN);
+    draft.setOwnerUserId(ownerUserId);
     return draft;
   }
 
@@ -476,7 +480,7 @@ public class BuiltinWorkflowDefinitionService {
   }
 
   /**
-   * 按 key 读取种子管理员名下的内置工作流定义。
+   * 按 key 读取当前归属用户名下的内置工作流定义。
    *
    * @param key workflow_key
    * @return 定义；无则 null
@@ -484,7 +488,7 @@ public class BuiltinWorkflowDefinitionService {
   private WorkflowDefinitionEntity findSeedBuiltin(String key) {
     return definitionMapper.selectOne(new LambdaQueryWrapper<WorkflowDefinitionEntity>()
         .eq(WorkflowDefinitionEntity::getWorkflowKey, key)
-        .eq(WorkflowDefinitionEntity::getOwnerUserId, SeedUserIds.ADMIN)
+        .eq(WorkflowDefinitionEntity::getOwnerUserId, ownerScope.effectiveOwnerUserId())
         .last("LIMIT 1"));
   }
 }

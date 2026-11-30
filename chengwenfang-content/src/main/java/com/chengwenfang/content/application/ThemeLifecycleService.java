@@ -174,6 +174,8 @@ public class ThemeLifecycleService {
       int sortOrder) {
     ContentThemeEntity existing = themeMapper.selectById(themeId);
     if (existing != null && existing.getDeletedAt() == null) {
+      // 固定种子 id 命中他户行时拒绝，避免误判已种子并泄露视图
+      ownerScope.assertCanAccess(existing.getOwnerUserId());
       ContentModeEntity mode = modeMapper.selectById(existing.getModeCode());
       return toThemeView(existing, mode);
     }
@@ -502,14 +504,11 @@ public class ThemeLifecycleService {
   }
 
   /**
-   * 非管理员列表按当前用户过滤。
+   * 列表按当前用户过滤（含管理员）。
    *
    * @param query 主题查询
    */
   private void applyOwnerFilter(LambdaQueryWrapper<ContentThemeEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");
@@ -638,19 +637,23 @@ public class ThemeLifecycleService {
    * @return 已被占用则为 true
    */
   private boolean codeTaken(String modeId, String code, String excludeThemeId) {
-    ContentThemeEntity existing = themeMapper.selectOne(new LambdaQueryWrapper<ContentThemeEntity>()
+    LambdaQueryWrapper<ContentThemeEntity> query = new LambdaQueryWrapper<ContentThemeEntity>()
         .eq(ContentThemeEntity::getModeCode, modeId)
         .eq(ContentThemeEntity::getCode, code)
-        .last("LIMIT 1"));
+        .last("LIMIT 1");
+    applyOwnerFilter(query);
+    ContentThemeEntity existing = themeMapper.selectOne(query);
     return existing != null
         && (excludeThemeId == null || !excludeThemeId.equals(existing.getId()));
   }
 
   private int nextSortOrder(String modeId) {
-    ContentThemeEntity last = themeMapper.selectOne(new LambdaQueryWrapper<ContentThemeEntity>()
+    LambdaQueryWrapper<ContentThemeEntity> query = new LambdaQueryWrapper<ContentThemeEntity>()
         .eq(ContentThemeEntity::getModeCode, modeId)
         .orderByDesc(ContentThemeEntity::getSortOrder)
-        .last("LIMIT 1"));
+        .last("LIMIT 1");
+    applyOwnerFilter(query);
+    ContentThemeEntity last = themeMapper.selectOne(query);
     return last == null || last.getSortOrder() == null ? 1 : last.getSortOrder() + 1;
   }
 

@@ -157,7 +157,7 @@ public class JobsController {
     // after 优先；否则解析 Last-Event-ID，缺省从 0 开始
     long cursor = after != null ? after : Convert.toLong(lastEventId, 0L);
     SseEmitter emitter = new SseEmitter(0L);
-    // owner 空白时 OwnerContext 回退种子管理员（旧任务快照）
+    // get() 已校验归属；空白 owner 在 assertCanAccess 阶段已 403
     Thread.startVirtualThread(
         () -> OwnerContext.runAs(authorized.getOwnerUserId(), () -> stream(jobId, cursor, emitter)));
     return emitter;

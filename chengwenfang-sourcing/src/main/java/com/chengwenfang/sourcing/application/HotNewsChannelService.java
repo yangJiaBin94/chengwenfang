@@ -16,7 +16,6 @@ import com.chengwenfang.crawler.facade.dto.view.FetchResult;
 import com.chengwenfang.crawler.facade.enums.ChannelType;
 import com.chengwenfang.sourcing.domain.entity.SourceChannelEntity;
 import com.chengwenfang.sourcing.facade.HotNewsChannelQuotaSupport;
-import com.chengwenfang.sourcing.facade.constant.HotNewsFetchKeys;
 import com.chengwenfang.sourcing.facade.dto.request.HotNewsChannelCreateRequest;
 import com.chengwenfang.sourcing.facade.dto.request.HotNewsChannelPatchRequest;
 import com.chengwenfang.sourcing.facade.dto.request.HotNewsChannelUpsertRequest;
@@ -154,7 +153,10 @@ public class HotNewsChannelService {
     SourceChannelEntity entity = new SourceChannelEntity();
     entity.setId(StrUtil.isBlank(req.getId()) ? IdsUtil.newId() : req.getId());
     entity.setOwnerUserId(ownerScope.effectiveOwnerUserId());
-    entity.setThemeId(StrUtil.blankToDefault(req.getThemeId(), HotNewsFetchKeys.DEFAULT_THEME_ID));
+    if (StrUtil.isBlank(req.getThemeId())) {
+      throw new BusinessException(ErrorCodes.THEME_NOT_FOUND, "themeId 不能为空", 400);
+    }
+    entity.setThemeId(req.getThemeId().trim());
     entity.setName(StrUtil.blankToDefault(req.getName(), DEFAULT_CHANNEL_NAME));
     entity.setChannelType(StrUtil.blankToDefault(req.getType(), ChannelType.RSS.getValue()));
     entity.setBaseUrl(req.getBaseUrl());

@@ -380,9 +380,11 @@ export async function listContentModes() {
 
 /** Load current draft and article content for one course. */
 export async function loadCourseContent(courseId: string, themeId?: string) {
-  const theme = themeId || "theme-ai-self-study-zero";
+  if (!themeId?.trim()) {
+    throw new Error("themeId 不能为空");
+  }
   const response = await apiFetch(
-    `/api/themes/${encodeURIComponent(theme)}/courses/${encodeURIComponent(courseId)}/content`,
+    `/api/themes/${encodeURIComponent(themeId)}/courses/${encodeURIComponent(courseId)}/content`,
     { cache: "no-store" },
   );
   return readPayload<CourseContentData>(response);

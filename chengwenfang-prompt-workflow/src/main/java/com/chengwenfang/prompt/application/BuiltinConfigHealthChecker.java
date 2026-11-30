@@ -1,5 +1,7 @@
 package com.chengwenfang.prompt.application;
 
+import com.chengwenfang.identity.facade.OwnerContext;
+import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import com.chengwenfang.prompt.facade.BuiltinConfigFacade;
 import com.chengwenfang.prompt.facade.builtin.BuiltinConfigInspector;
 import com.chengwenfang.prompt.facade.dto.view.BuiltinInspectView;
@@ -30,18 +32,21 @@ public class BuiltinConfigHealthChecker implements ApplicationRunner {
    */
   @Override
   public void run(ApplicationArguments args) {
-    BuiltinInspectView view = builtinConfigFacade.inspect();
-    if (view.isReady()) {
-      log.info("基础配置体检通过 promptPacks={} workflows=3", view.getExpectedPromptPackCount());
-      return;
-    }
-    if (view.getIssues() != null) {
-      for (String issue : view.getIssues()) {
-        log.error("基础配置缺失：{}", issue);
+    // 启动线程无登录态；inspect 已按 owner 过滤，须挂种子管理员再查
+    OwnerContext.runAs(SeedUserIds.ADMIN, () -> {
+      BuiltinInspectView view = builtinConfigFacade.inspect();
+      if (view.isReady()) {
+        log.info("基础配置体检通过 promptPacks={} workflows=3", view.getExpectedPromptPackCount());
+        return;
       }
-    }
-    log.error(
-        "基础配置未就绪，生成能力可能不可用。空库应已自动导入；若仍缺失请补种：{}",
-        BuiltinConfigInspector.BOOTSTRAP_HINT);
+      if (view.getIssues() != null) {
+        for (String issue : view.getIssues()) {
+          log.error("基础配置缺失：{}", issue);
+        }
+      }
+      log.error(
+          "基础配置未就绪，生成能力可能不可用。空库应已自动导入；若仍缺失请补种：{}",
+          BuiltinConfigInspector.BOOTSTRAP_HINT);
+    });
   }
 }

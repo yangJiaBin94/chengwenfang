@@ -562,14 +562,12 @@ public class HotNewsWorkStore {
     }
     LambdaQueryWrapper<WorkEntity> query = new LambdaQueryWrapper<WorkEntity>()
         .in(WorkEntity::getId, workIds);
-    // 非管理员按当前用户过滤，避免选题下列出他人作品 id
-    if (!ownerScope.currentUserIsAdmin()) {
-      String ownerId = ownerScope.currentOwnerUserId().orElse(null);
-      if (StrUtil.isBlank(ownerId)) {
-        return List.of();
-      }
-      query.eq(WorkEntity::getOwnerUserId, ownerId);
+    // 按当前用户过滤，避免选题下列出他人作品 id（含管理员）
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId)) {
+      return List.of();
     }
+    query.eq(WorkEntity::getOwnerUserId, ownerId);
     List<WorkEntity> works = workMapper.selectList(query);
     return works.stream()
         .sorted(Comparator.comparing(

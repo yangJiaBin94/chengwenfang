@@ -6,7 +6,6 @@ import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
 import com.chengwenfang.identity.facade.OwnerScope;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import com.chengwenfang.prompt.domain.entity.PromptPackEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowDefinitionEntity;
 import com.chengwenfang.prompt.domain.entity.WorkflowVersionEntity;
@@ -125,11 +124,11 @@ public class WorkflowResolveService {
         return support.toSummary(preferred);
       }
     }
-    // 其它场景：本人或种子管理员下最近更新的已发布定义
+    // 其它场景：本人最近更新的已发布定义
     LambdaQueryWrapper<WorkflowDefinitionEntity> sceneQuery = new LambdaQueryWrapper<WorkflowDefinitionEntity>()
         .eq(WorkflowDefinitionEntity::getScene, normalized)
         .isNotNull(WorkflowDefinitionEntity::getPublishedVersionId);
-    OwnerScopeQueryHelper.applyOwnerOrSeedAdmin(sceneQuery, ownerScope, WorkflowDefinitionEntity::getOwnerUserId);
+    OwnerScopeQueryHelper.applyOwnerEquals(sceneQuery, ownerScope, WorkflowDefinitionEntity::getOwnerUserId);
     WorkflowDefinitionEntity match = definitionMapper.selectOne(sceneQuery
         .orderByDesc(WorkflowDefinitionEntity::getUpdatedAt)
         .last("LIMIT 1"));
@@ -144,26 +143,19 @@ public class WorkflowResolveService {
   }
 
   /**
-   * 按 workflow_key 取已发布定义：优先当前用户，否则种子管理员平台种子。
+   * 按 workflow_key 取当前用户已发布定义。
    *
    * @param key 定义 key
    * @return 已发布定义；无则 null
    */
   private WorkflowDefinitionEntity findPublishedByKey(String key) {
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
-    if (StrUtil.isNotBlank(ownerId)) {
-      WorkflowDefinitionEntity mine = definitionMapper.selectOne(new LambdaQueryWrapper<WorkflowDefinitionEntity>()
-          .eq(WorkflowDefinitionEntity::getWorkflowKey, key)
-          .eq(WorkflowDefinitionEntity::getOwnerUserId, ownerId)
-          .isNotNull(WorkflowDefinitionEntity::getPublishedVersionId)
-          .last("LIMIT 1"));
-      if (mine != null) {
-        return mine;
-      }
+    if (StrUtil.isBlank(ownerId)) {
+      return null;
     }
     return definitionMapper.selectOne(new LambdaQueryWrapper<WorkflowDefinitionEntity>()
         .eq(WorkflowDefinitionEntity::getWorkflowKey, key)
-        .eq(WorkflowDefinitionEntity::getOwnerUserId, SeedUserIds.ADMIN)
+        .eq(WorkflowDefinitionEntity::getOwnerUserId, ownerId)
         .isNotNull(WorkflowDefinitionEntity::getPublishedVersionId)
         .last("LIMIT 1"));
   }

@@ -15,14 +15,14 @@ public interface OwnerScope {
   java.util.Optional<String> currentOwnerUserId();
 
   /**
-   * 有效所属用户：OwnerContext → 登录用户 → 种子管理员（写入兜底）。
+   * 有效所属用户：OwnerContext → 登录用户；都无则抛未登录（失败封闭）。
    *
    * @return 非空用户 ID
    */
   String effectiveOwnerUserId();
 
   /**
-   * 当前解析用户是否管理员（可绕过部分列表过滤的运维场景）。
+   * 当前解析用户是否管理员（用户管理等特权接口用；内容列表不再因管理员绕过）。
    *
    * @return 管理员为 true；无法解析用户为 false
    */
@@ -36,8 +36,7 @@ public interface OwnerScope {
   java.util.Optional<String> requireOwnerUserIdForWrite();
 
   /**
-   * 校验资源归属：{@link OwnerContext} 覆盖时按覆盖用户匹配；
-   * 已登录管理员放行；非管理员且 owner 不匹配则抛 OWNER_MISMATCH；
+   * 校验资源归属：仅本人可访问（管理员亦不绕过）；空白 owner 拒绝；
    * 既未登录又无 OwnerContext 时抛 UNAUTHORIZED。
    *
    * @param resourceOwnerUserId 资源上的 owner_user_id

@@ -550,14 +550,11 @@ public class CourseStore {
   }
 
   /**
-   * 非管理员列表按当前用户过滤作品。
+   * 列表按当前用户过滤作品（含管理员）。
    *
    * @param query 作品查询
    */
   private void applyOwnerFilter(LambdaQueryWrapper<WorkEntity> query) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return;
-    }
     String ownerId = ownerScope.currentOwnerUserId().orElse(null);
     if (StrUtil.isBlank(ownerId)) {
       query.apply("1 = 0");

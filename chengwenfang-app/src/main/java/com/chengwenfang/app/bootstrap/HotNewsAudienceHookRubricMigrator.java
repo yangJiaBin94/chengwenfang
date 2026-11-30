@@ -13,14 +13,17 @@ import com.chengwenfang.content.facade.dto.view.ScoringRubricView;
 import com.chengwenfang.identity.facade.OwnerContext;
 import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
@@ -34,6 +37,8 @@ import org.springframework.stereotype.Component;
 public class HotNewsAudienceHookRubricMigrator implements ApplicationRunner {
   private final ContentFacade content;
   private final ThemeProfileStore profiles;
+  /** 列举各租户 owner（listThemes 已按人过滤）。 */
+  private final JdbcTemplate jdbc;
 
   /**
    * 启动时迁移热点主题量表。
@@ -42,7 +47,25 @@ public class HotNewsAudienceHookRubricMigrator implements ApplicationRunner {
    */
   @Override
   public void run(ApplicationArguments args) {
-    OwnerContext.runAs(SeedUserIds.ADMIN, this::migrateAll);
+    Set<String> ownerIds = new LinkedHashSet<>();
+    try {
+      List<String> rows = jdbc.query(
+          "SELECT DISTINCT owner_user_id FROM content_themes "
+              + "WHERE mode_code=? AND owner_user_id IS NOT NULL AND owner_user_id<>''",
+          (rs, rowNum) -> rs.getString(1),
+          ContentModeIds.HOT_NEWS_CODE);
+      if (CollUtil.isNotEmpty(rows)) {
+        ownerIds.addAll(rows);
+      }
+    } catch (Exception exception) {
+      log.warn("热点量表打开欲迁移：列举 owner 失败，回落管理员 err={}", exception.getMessage());
+    }
+    if (ownerIds.isEmpty()) {
+      ownerIds.add(SeedUserIds.ADMIN);
+    }
+    for (String ownerId : ownerIds) {
+      OwnerContext.runAs(ownerId, this::migrateAll);
+    }
   }
 
   private void migrateAll() {
@@ -117,7 +140,10 @@ public class HotNewsAudienceHookRubricMigrator implements ApplicationRunner {
    * @return true 需要改写 scoreGuidance
    */
   private static boolean needsFrontierGuidance(String themeId, ScoringRubricView rubric) {
-    if (!BuiltinCatalogSeedService.HOT_NEWS_SEED_THEME_ID.equals(themeId) || rubric == null) {
+    // 管理员固定 id 与用户后缀 id 均命中
+    if (themeId == null
+        || !themeId.startsWith(BuiltinCatalogSeedService.HOT_NEWS_SEED_THEME_ID)
+        || rubric == null) {
       return false;
     }
     String guidance = StrUtil.nullToEmpty(rubric.getScoreGuidance());

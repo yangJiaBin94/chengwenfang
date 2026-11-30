@@ -19,6 +19,7 @@ import com.chengwenfang.mode.hotnews.domain.entity.TopicResearchRunEntity;
 import com.chengwenfang.mode.hotnews.facade.dto.request.VideoParseRequest;
 import com.chengwenfang.mode.hotnews.infrastructure.mapper.TopicResearchRunMapper;
 import com.chengwenfang.sourcing.facade.enums.VideoParseStep;
+import com.chengwenfang.identity.facade.OwnerContext;
 import com.chengwenfang.infra.config.ChengwenfangProperties;
 import com.chengwenfang.job.facade.JobExecutionContext;
 import com.chengwenfang.job.facade.JobFacade;
@@ -213,7 +214,7 @@ public class HotNewsVideoParseService {
       TopicResearchItemEntity item = targets.get(index);
       String title = StrUtil.blankToDefault(item.getTitle(), item.getUrl());
       String shortTitle = StrUtil.maxLength(title, 48);
-      futures.add(CompletableFuture.runAsync(() -> {
+      futures.add(CompletableFuture.runAsync(OwnerContext.wrap(() -> {
         if (context.isCancelled(jobId)) {
           return;
         }
@@ -295,7 +296,7 @@ public class HotNewsVideoParseService {
                 item.getId(), progressError.getMessage());
           }
         }
-      }, radarVideoEnrichExecutor));
+      }), radarVideoEnrichExecutor));
     }
     CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
     int parsedCount = succeeded.get();

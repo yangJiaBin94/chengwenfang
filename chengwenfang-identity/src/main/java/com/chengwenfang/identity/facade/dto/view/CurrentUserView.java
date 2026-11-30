@@ -35,4 +35,7 @@ public class CurrentUserView {
   @Builder.Default
   @Schema(description = "权限编码")
   private List<String> permissions = new ArrayList<>();
+  /** 工作区种子是否已初始化（首次登录门禁）。 */
+  @Schema(description = "工作区是否已种子初始化")
+  private boolean workspaceSeeded;
 }

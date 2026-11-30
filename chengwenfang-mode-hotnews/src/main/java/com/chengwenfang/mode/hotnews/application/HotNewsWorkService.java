@@ -275,6 +275,7 @@ public class HotNewsWorkService {
    * @return 文章视图列表
    */
   public List<HotNewsArticleView> listArticlesByTopic(String topicId) {
+    topics.requireTopic(topicId);
     List<HotNewsArticleEntity> articles = contents.listShellArticlesByTopic(topicId);
     return articles.stream().map(views::articleView).toList();
   }

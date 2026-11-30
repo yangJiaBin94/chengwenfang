@@ -7,7 +7,6 @@ import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.common.IdsUtil;
 import com.chengwenfang.identity.facade.OwnerScope;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
 import com.chengwenfang.publishing.facade.constant.LayoutThemeKeys;
 import com.chengwenfang.publishing.facade.dto.request.LayoutThemeSaveRequest;
 import com.chengwenfang.publishing.facade.dto.view.LayoutThemeView;
@@ -225,53 +224,78 @@ public class LayoutThemeService {
     if (StrUtil.isBlank(themeVersionId)) {
       return Map.of();
     }
-    // 优先按 theme_version.id 查
+    // 优先按 theme_version.id 查（含归属校验）
     try {
-      List<Map<String, Object>> rows = jdbc.query(
-          "SELECT v.config_json, t.theme_key AS theme_key "
+      List<ConfigRow> rows = jdbc.query(
+          "SELECT v.config_json, t.theme_key AS theme_key, t.owner_user_id AS owner_user_id "
               + "FROM layout_theme_versions v "
-              + "LEFT JOIN layout_themes t ON t.id = v.layout_theme_id "
+              + "JOIN layout_themes t ON t.id = v.layout_theme_id "
               + "WHERE v.id = ? LIMIT 1",
-          (rs, rowNum) -> {
-            Map<String, Object> cfg = readMap(rs.getString("config_json"));
-            String key = rs.getString("theme_key");
-            if (StrUtil.isNotBlank(key)) {
-              cfg.put("_themeKey", key);
-            }
-            return cfg;
-          },
+          (rs, rowNum) -> new ConfigRow(
+              rs.getString("config_json"),
+              rs.getString("theme_key"),
+              rs.getString("owner_user_id")),
           themeVersionId);
       if (!rows.isEmpty()) {
-        return rows.get(0);
+        return toAccessibleConfig(rows.get(0));
       }
+    } catch (BusinessException exception) {
+      throw exception;
     } catch (Exception ignored) {
       // fall through
     }
-    // 兼容旧调用方仍传 theme key / theme id
+    // 兼容旧调用方仍传 theme key / theme id：仅当前用户可见
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId)) {
+      return Map.of();
+    }
     try {
-      List<Map<String, Object>> rows = jdbc.query(
-          "SELECT v.config_json, t.theme_key AS theme_key "
+      List<ConfigRow> rows = jdbc.query(
+          "SELECT v.config_json, t.theme_key AS theme_key, t.owner_user_id AS owner_user_id "
               + "FROM layout_themes t "
               + "JOIN layout_theme_versions v ON v.id = t.current_version_id "
-              + "WHERE t.theme_key = ? OR t.id = ? LIMIT 1",
-          (rs, rowNum) -> {
-            Map<String, Object> cfg = readMap(rs.getString("config_json"));
-            String key = rs.getString("theme_key");
-            if (StrUtil.isNotBlank(key)) {
-              cfg.put("_themeKey", key);
-            }
-            return cfg;
-          },
+              + "WHERE t.owner_user_id = ? AND (t.theme_key = ? OR t.id = ?) LIMIT 1",
+          (rs, rowNum) -> new ConfigRow(
+              rs.getString("config_json"),
+              rs.getString("theme_key"),
+              rs.getString("owner_user_id")),
+          ownerId,
           themeVersionId,
           themeVersionId);
       if (!rows.isEmpty()) {
-        return rows.get(0);
+        return toAccessibleConfig(rows.get(0));
       }
+    } catch (BusinessException exception) {
+      throw exception;
     } catch (Exception ignored) {
       // fall through
     }
     return Map.of();
   }
+
+  /**
+   * 校验归属后组装可返回的主题配置。
+   *
+   * @param row 查询行
+   * @return 配置 Map
+   */
+  private Map<String, Object> toAccessibleConfig(ConfigRow row) {
+    ownerScope.assertCanAccess(row.ownerUserId());
+    Map<String, Object> cfg = readMap(row.configJson());
+    if (StrUtil.isNotBlank(row.themeKey())) {
+      cfg.put("_themeKey", row.themeKey());
+    }
+    return cfg;
+  }
+
+  /**
+   * loadThemeConfig 查询行。
+   *
+   * @param configJson   配置 JSON
+   * @param themeKey     主题 key
+   * @param ownerUserId  所属用户
+   */
+  private record ConfigRow(String configJson, String themeKey, String ownerUserId) {}
 
   /**
    * 按 ID 取主题；不存在则查 extras，仍无则 404。
@@ -293,33 +317,33 @@ public class LayoutThemeService {
     return themeFromExtra(mem);
   }
 
-  /** 库空时写入系统默认主题（idempotent）。 */
+  /** 当前用户无主题时写入本人默认主题（幂等）。 */
   private void seedDefault() {
-    String id = LayoutThemeKeys.DEFAULT_ID;
-    if (extras.containsKey(id)) {
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId)) {
       return;
     }
-    String versionId = IdsUtil.newId();
-    putExtra(id, "System default publishing theme", Map.of(), 1);
     try {
-      Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM layout_themes", Integer.class);
+      Integer count = jdbc.queryForObject(
+          "SELECT COUNT(1) FROM layout_themes WHERE owner_user_id=?",
+          Integer.class,
+          ownerId);
       if (count != null && count > 0) {
         return;
       }
+      String id = IdsUtil.newId();
+      String versionId = IdsUtil.newId();
       jdbc.update(
           "INSERT INTO layout_themes (id, owner_user_id, theme_key, name, theme_type, status, current_version_id, created_at, updated_at) "
               + "VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))",
-          id, SeedUserIds.ADMIN, LayoutThemeKeys.DEFAULT_KEY, "Default", LayoutThemeKeys.TYPE_SYSTEM,
+          id, ownerId, LayoutThemeKeys.DEFAULT_KEY, "Default", LayoutThemeKeys.TYPE_SYSTEM,
           LayoutThemeKeys.DB_ACTIVE, versionId);
       jdbc.update(
           "INSERT INTO layout_theme_versions (id, layout_theme_id, version_no, schema_version, config_json, content_hash, created_at) "
               + "VALUES (?,?,1,1,'{}',?,UTC_TIMESTAMP(3))",
           versionId, id, sha256("{}"));
     } catch (Exception ignored) {
-      extras.put(id, themeToExtra(themeView(
-          id, LayoutThemeKeys.DEFAULT_KEY, "Default", "System default publishing theme",
-          LayoutThemeKeys.TYPE_SYSTEM, LayoutThemeKeys.FE_ENABLED,
-          versionId, 1, Map.of(), LocalDateTime.now().toString())));
+      // 列表仍可能为空；工作区种子会再补排版主题
     }
   }
 
@@ -330,38 +354,21 @@ public class LayoutThemeService {
    */
   private List<LayoutThemeView> queryThemes() {
     try {
-      String ownerClause = "";
-      Object[] queryArgs = new Object[] {};
-      if (!ownerScope.currentUserIsAdmin()) {
-        String ownerId = ownerScope.currentOwnerUserId().orElse(null);
-        if (StrUtil.isBlank(ownerId)) {
-          return List.of();
-        }
-        // 本人主题 + 种子管理员系统主题
-        ownerClause = " WHERE t.owner_user_id IN (?, ?) ";
-        queryArgs = new Object[] {ownerId, SeedUserIds.ADMIN};
+      String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+      if (StrUtil.isBlank(ownerId)) {
+        return List.of();
       }
-      List<LayoutThemeView> rows = jdbc.query(
+      // 查询成功即返回（含空列表），禁止回落全局 extras 造成串租户
+      return jdbc.query(
           "SELECT t.id, t.theme_key, t.name, t.theme_type, t.status, t.current_version_id, t.updated_at, "
               + "(SELECT MAX(v.version_no) FROM layout_theme_versions v WHERE v.layout_theme_id = t.id) AS version_no, "
               + "(SELECT v2.config_json FROM layout_theme_versions v2 WHERE v2.id = t.current_version_id) AS config_json "
-              + "FROM layout_themes t" + ownerClause + " ORDER BY t.updated_at DESC",
+              + "FROM layout_themes t WHERE t.owner_user_id = ? ORDER BY t.updated_at DESC",
           (rs, rowNum) -> mapThemeRow(rs, extras.getOrDefault(rs.getString("id"), Map.of())),
-          queryArgs);
-      if (!rows.isEmpty()) {
-        return rows;
-      }
+          ownerId);
     } catch (Exception ignored) {
-      // fall through
+      return List.of();
     }
-    // 纯内存兜底
-    List<LayoutThemeView> mem = new java.util.ArrayList<>();
-    for (Map<String, Object> extraMap : extras.values()) {
-      if (extraMap.get("id") != null) {
-        mem.add(themeFromExtra(extraMap));
-      }
-    }
-    return mem;
   }
 
   /**
@@ -382,11 +389,7 @@ public class LayoutThemeService {
       }
       Object ownerValue = rawRows.get(0).get("owner_user_id");
       String resourceOwner = ownerValue == null ? null : String.valueOf(ownerValue);
-      // 种子管理员名下的系统主题全员可读
-      if (!ownerScope.currentUserIsAdmin()
-          && !SeedUserIds.ADMIN.equals(resourceOwner)) {
-        ownerScope.assertCanAccess(resourceOwner);
-      }
+      ownerScope.assertCanAccess(resourceOwner);
       List<LayoutThemeView> rows = jdbc.query(
           "SELECT t.id, t.theme_key, t.name, t.theme_type, t.status, t.current_version_id, t.updated_at, "
               + "(SELECT MAX(v.version_no) FROM layout_theme_versions v WHERE v.layout_theme_id = t.id) AS version_no, "

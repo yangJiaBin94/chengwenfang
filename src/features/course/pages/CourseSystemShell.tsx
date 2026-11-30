@@ -281,7 +281,7 @@ export function CourseSystemShell({
                     <div className="theme-section-head">
                       <h3>主题</h3>
                       <div className="theme-section-actions">
-                        <span>{contentThemes.length || 1} 个主题</span>
+                        <span>{contentThemes.length} 个主题</span>
                         <button
                           type="button"
                           className="primary-button"

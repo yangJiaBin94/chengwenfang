@@ -1,7 +1,6 @@
 package com.chengwenfang.identity.facade;
 
 import cn.hutool.core.util.StrUtil;
-import com.chengwenfang.identity.facade.constant.SeedUserIds;
 
 /**
  * 无 HTTP 会话时的所属用户覆盖（如 Job Worker 按任务快照恢复）。
@@ -22,15 +21,17 @@ public final class OwnerContext {
 
   /**
    * 在指定所属用户下执行，结束时清理。
-   * <p>空白 {@code ownerUserId} 回退为种子管理员（旧数据/脏快照默认归属）。
+   * <p>空白 {@code ownerUserId} 失败封闭，不再回落种子管理员。
    *
-   * @param ownerUserId 所属用户；空白则按种子管理员
+   * @param ownerUserId 所属用户；空白则抛 {@link IllegalArgumentException}
    * @param action      业务动作
    */
   public static void runAs(String ownerUserId, Runnable action) {
-    String effectiveOwnerId = StrUtil.blankToDefault(ownerUserId, SeedUserIds.ADMIN);
+    if (StrUtil.isBlank(ownerUserId)) {
+      throw new IllegalArgumentException("ownerUserId 不能为空");
+    }
     String previous = HOLDER.get();
-    HOLDER.set(effectiveOwnerId);
+    HOLDER.set(ownerUserId.trim());
     try {
       action.run();
     } finally {
@@ -49,7 +50,7 @@ public final class OwnerContext {
    * @return 进入子线程后自动 {@link #runAs} 的包装
    */
   public static Runnable wrap(Runnable action) {
-    String ownerId = get();
+    String ownerId = requireBoundOwnerId("OwnerContext.wrap");
     return () -> runAs(ownerId, action);
   }
 
@@ -61,12 +62,26 @@ public final class OwnerContext {
    * @return 进入子线程后自动 {@link #runAs} 的包装
    */
   public static <T> java.util.function.Supplier<T> wrap(java.util.function.Supplier<T> supplier) {
-    String ownerId = get();
+    String ownerId = requireBoundOwnerId("OwnerContext.wrap");
     return () -> {
       java.util.concurrent.atomic.AtomicReference<T> box =
           new java.util.concurrent.atomic.AtomicReference<>();
       runAs(ownerId, () -> box.set(supplier.get()));
       return box.get();
     };
+  }
+
+  /**
+   * 捕获时即要求已绑定 owner，避免把 null 延后到子线程再炸。
+   *
+   * @param apiName 调用方名
+   * @return 非空 owner
+   */
+  private static String requireBoundOwnerId(String apiName) {
+    String ownerId = get();
+    if (StrUtil.isBlank(ownerId)) {
+      throw new IllegalArgumentException(apiName + " 需要当前线程已绑定 owner");
+    }
+    return ownerId;
   }
 }

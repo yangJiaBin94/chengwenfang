@@ -280,24 +280,22 @@ public class WorkContentStoreImpl implements WorkContentStore {
     LambdaQueryWrapper<WorkOutputEntity> outputQuery = new LambdaQueryWrapper<WorkOutputEntity>()
         .eq(WorkOutputEntity::getChannelCode, ChannelCodes.MASTER)
         .gt(WorkOutputEntity::getCurrentVersionNo, 0);
-    if (!ownerScope.currentUserIsAdmin()) {
-      String ownerId = ownerScope.currentOwnerUserId().orElse(null);
-      if (StrUtil.isBlank(ownerId)) {
-        return List.of();
-      }
-      List<WorkEntity> ownedWorks = workMapper.selectList(
-          new LambdaQueryWrapper<WorkEntity>()
-              .eq(WorkEntity::getOwnerUserId, ownerId)
-              .select(WorkEntity::getId));
-      Set<String> workIds = ownedWorks.stream()
-          .filter(work -> work != null && StrUtil.isNotBlank(work.getId()))
-          .map(WorkEntity::getId)
-          .collect(Collectors.toSet());
-      if (workIds.isEmpty()) {
-        return List.of();
-      }
-      outputQuery.in(WorkOutputEntity::getWorkId, workIds);
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId)) {
+      return List.of();
     }
+    List<WorkEntity> ownedWorks = workMapper.selectList(
+        new LambdaQueryWrapper<WorkEntity>()
+            .eq(WorkEntity::getOwnerUserId, ownerId)
+            .select(WorkEntity::getId));
+    Set<String> workIds = ownedWorks.stream()
+        .filter(work -> work != null && StrUtil.isNotBlank(work.getId()))
+        .map(WorkEntity::getId)
+        .collect(Collectors.toSet());
+    if (workIds.isEmpty()) {
+      return List.of();
+    }
+    outputQuery.in(WorkOutputEntity::getWorkId, workIds);
     List<WorkOutputEntity> outputs = outputMapper.selectList(outputQuery);
     List<WorkOutputKnowledgeSnapshot> snapshots = new ArrayList<>();
     for (WorkOutputEntity output : outputs) {
@@ -414,7 +412,15 @@ public class WorkContentStoreImpl implements WorkContentStore {
       return "";
     }
     ContentThemeEntity theme = contentThemeMapper.selectById(themeId);
-    return theme == null ? "" : StrUtil.nullToEmpty(theme.getName()).trim();
+    if (theme == null) {
+      return "";
+    }
+    // 非本人主题：不泄露名称
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId) || !ownerId.equals(StrUtil.nullToEmpty(theme.getOwnerUserId()).trim())) {
+      return "";
+    }
+    return StrUtil.nullToEmpty(theme.getName()).trim();
   }
 
   /**
@@ -478,7 +484,14 @@ public class WorkContentStoreImpl implements WorkContentStore {
       return "";
     }
     ContentThemeEntity theme = contentThemeMapper.selectById(themeId);
-    return theme == null ? "" : StrUtil.nullToEmpty(theme.getCode()).trim();
+    if (theme == null) {
+      return "";
+    }
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId) || !ownerId.equals(StrUtil.nullToEmpty(theme.getOwnerUserId()).trim())) {
+      return "";
+    }
+    return StrUtil.nullToEmpty(theme.getCode()).trim();
   }
 
   public String resolvePublishingOutputId(String workOrOutputId) {
@@ -515,6 +528,11 @@ public class WorkContentStoreImpl implements WorkContentStore {
     if (output == null) {
       throw new BusinessException("output_not_found", "产出不存在", 404);
     }
+    WorkEntity work = workMapper.selectById(output.getWorkId());
+    if (work == null) {
+      throw new BusinessException("output_not_found", "产出不存在", 404);
+    }
+    ownerScope.assertCanAccess(work.getOwnerUserId());
     return output;
   }
 

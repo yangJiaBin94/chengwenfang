@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.chengwenfang.common.BusinessException;
 import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.common.IdsUtil;
+import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
 import com.chengwenfang.identity.facade.OwnerScope;
 import com.chengwenfang.crawler.facade.enums.ChannelType;
 import com.chengwenfang.mode.hotnews.domain.ChineseTextNormalizer;
@@ -250,14 +251,18 @@ public class TopicSeedService {
     if (StrUtil.isBlank(themeId)) {
       return "";
     }
-    TopicClusterEntity batchSeed = topicMapper.selectOne(new LambdaQueryWrapper<TopicClusterEntity>()
-        .eq(TopicClusterEntity::getThemeId, themeId)
-        .eq(TopicClusterEntity::getRadarRank, 1)
-        .isNotNull(TopicClusterEntity::getRadarBatchId)
-        .ne(TopicClusterEntity::getRadarBatchId, "")
-        .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED)
-        .orderByDesc(TopicClusterEntity::getUpdatedAt)
-        .last("LIMIT 1"));
+    LambdaQueryWrapper<TopicClusterEntity> batchSeedQuery =
+        new LambdaQueryWrapper<TopicClusterEntity>()
+            .eq(TopicClusterEntity::getThemeId, themeId)
+            .eq(TopicClusterEntity::getRadarRank, 1)
+            .isNotNull(TopicClusterEntity::getRadarBatchId)
+            .ne(TopicClusterEntity::getRadarBatchId, "")
+            .ne(TopicClusterEntity::getStatus, HotNewsTopicStatuses.EXPIRED)
+            .orderByDesc(TopicClusterEntity::getUpdatedAt)
+            .last("LIMIT 1");
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        batchSeedQuery, ownerScope, TopicClusterEntity::getOwnerUserId);
+    TopicClusterEntity batchSeed = topicMapper.selectOne(batchSeedQuery);
     return batchSeed == null ? "" : StrUtil.nullToEmpty(batchSeed.getRadarBatchId());
   }
 

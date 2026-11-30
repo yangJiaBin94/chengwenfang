@@ -24,6 +24,14 @@ public interface PromptPackFacade {
   /** 按名称/场景幂等写入 提示词包。 */
   PromptPackView upsertPromptPack(PromptPackSaveRequest body);
 
+  /**
+   * 目录种子写入：允许覆盖 locked 系统包（仅 bootstrap 调用）。
+   *
+   * @param body 写入请求
+   * @return 写入后的视图
+   */
+  PromptPackView upsertPromptPackForSeed(PromptPackSaveRequest body);
+
   /** 创建提示词包。 */
   PromptPackView createPromptPack(PromptPackSaveRequest body);
 

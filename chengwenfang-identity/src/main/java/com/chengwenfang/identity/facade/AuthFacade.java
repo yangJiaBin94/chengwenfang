@@ -69,4 +69,14 @@ public interface AuthFacade {
    * @return 旧头像文件 ID；原先无头像时为 null
    */
   String replaceAvatarFile(String avatarFileId);
+
+  /**
+   * 将当前登录用户标记为工作区种子已初始化（幂等）。
+   */
+  void markWorkspaceSeeded();
+
+  /**
+   * 清除当前用户工作区种子完成标记（误标后补种用）。
+   */
+  void clearWorkspaceSeeded();
 }

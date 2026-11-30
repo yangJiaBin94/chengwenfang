@@ -4,6 +4,7 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.chengwenfang.common.BusinessException;
+import com.chengwenfang.common.ErrorCodes;
 import com.chengwenfang.common.IdsUtil;
 import com.chengwenfang.identity.application.OwnerScopeQueryHelper;
 import com.chengwenfang.identity.facade.OwnerScope;
@@ -141,12 +142,32 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
   @Override
   @Transactional
   public PromptPackView upsertPromptPack(PromptPackSaveRequest body) {
+    return upsertPromptPackInternal(body, false);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  @Transactional
+  public PromptPackView upsertPromptPackForSeed(PromptPackSaveRequest body) {
+    return upsertPromptPackInternal(body, true);
+  }
+
+  /**
+   * 幂等写入提示词包。
+   *
+   * @param body        请求
+   * @param allowLocked 是否允许覆盖 locked 包（仅种子）
+   * @return 写入后的视图
+   */
+  private PromptPackView upsertPromptPackInternal(PromptPackSaveRequest body, boolean allowLocked) {
     // 空请求按空对象，避免 NPE
     PromptPackSaveRequest input = body == null ? new PromptPackSaveRequest() : body;
     String id = input.getId();
     // 已有主键则走更新路径，实现幂等 upsert
     if (id != null && promptPackMapper.selectById(id) != null) {
-      return updatePromptPackById(id, input);
+      return updatePromptPackById(id, input, allowLocked);
     }
     return createPromptPack(input);
   }
@@ -190,8 +211,23 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
   @Override
   @Transactional
   public PromptPackView updatePromptPackById(String id, PromptPackSaveRequest body) {
+    return updatePromptPackById(id, body, false);
+  }
+
+  /**
+   * 按 ID 更新提示词包。
+   *
+   * @param id          主键
+   * @param body        更新请求
+   * @param allowLocked 是否允许更新 locked 包
+   * @return 更新后视图
+   */
+  private PromptPackView updatePromptPackById(String id, PromptPackSaveRequest body, boolean allowLocked) {
     // 必须存在且未软删
     PromptPackEntity entity = requireActive(id);
+    if (!allowLocked) {
+      assertPromptPackMutable(entity);
+    }
     PromptPackSaveRequest input = body == null ? new PromptPackSaveRequest() : body;
     // creating=false：仅合并请求中非 null 字段
     applyPromptPackFields(entity, input, false);
@@ -214,6 +250,7 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
   @Transactional
   public void deletePromptPack(String id) {
     PromptPackEntity entity = requireActive(id);
+    assertPromptPackMutable(entity);
     // 软删：保留行以便审计与历史引用
     entity.setDeletedAt(LocalDateTime.now());
     entity.setUpdatedAt(LocalDateTime.now());
@@ -233,51 +270,77 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
     String legacyName = CoursePromptPackNames.LEGACY_RULES;
     String canonicalName = CoursePromptPackNames.CHENGWENFANG_RULES;
     String scene = PromptPackSceneKeys.GLOBAL;
-    PromptPackEntity legacy = findActiveByNameAndScene(legacyName, scene);
-    if (legacy == null) {
+    // 每人一份：按 owner 逐条迁移，避免跨用户 LIMIT 1 只迁一条
+    List<PromptPackEntity> legacies = promptPackMapper.selectList(
+        new LambdaQueryWrapper<PromptPackEntity>()
+            .isNull(PromptPackEntity::getDeletedAt)
+            .eq(PromptPackEntity::getName, legacyName)
+            .eq(PromptPackEntity::getScene, scene));
+    if (ObjectUtil.isEmpty(legacies)) {
       return false;
     }
-    PromptPackEntity canonical = findActiveByNameAndScene(canonicalName, scene);
+    boolean changed = false;
     LocalDateTime now = LocalDateTime.now();
-    // 新名已在：软删旧名，避免体检与绑定歧义
-    if (canonical != null) {
-      legacy.setDeletedAt(now);
+    for (PromptPackEntity legacy : legacies) {
+      PromptPackEntity canonical = findActiveByNameSceneOwner(
+          canonicalName, scene, legacy.getOwnerUserId());
+      // 新名已在：软删旧名，避免体检与绑定歧义
+      if (canonical != null) {
+        legacy.setDeletedAt(now);
+        legacy.setUpdatedAt(now);
+        promptPackMapper.updateById(legacy);
+        log.info(
+            "已软删重复旧 提示词包 name={} id={} owner={}（保留 id={}）",
+            legacyName,
+            legacy.getId(),
+            legacy.getOwnerUserId(),
+            canonical.getId());
+        changed = true;
+        continue;
+      }
+      // 仅旧名：改名，并同步指令正文中的产品称呼
+      legacy.setName(canonicalName);
+      if (StrUtil.isNotBlank(legacy.getSystemInstructions())
+          && legacy.getSystemInstructions().contains("工作台")) {
+        legacy.setSystemInstructions(legacy.getSystemInstructions().replace("工作台", "成文坊"));
+      }
+      if (StrUtil.isNotBlank(legacy.getTaskInstructions())
+          && legacy.getTaskInstructions().contains("工作台")) {
+        legacy.setTaskInstructions(legacy.getTaskInstructions().replace("工作台", "成文坊"));
+      }
+      if (StrUtil.isNotBlank(legacy.getDescription()) && legacy.getDescription().contains("工作台")) {
+        legacy.setDescription(legacy.getDescription().replace("工作台", "成文坊"));
+      }
       legacy.setUpdatedAt(now);
       promptPackMapper.updateById(legacy);
-      log.info("已软删重复旧 提示词包 name={} id={}（保留 id={}）", legacyName, legacy.getId(), canonical.getId());
-      return true;
+      log.info(
+          "已将 提示词包 旧名「{}」改为「{}」 id={} owner={}",
+          legacyName,
+          canonicalName,
+          legacy.getId(),
+          legacy.getOwnerUserId());
+      changed = true;
     }
-    // 仅旧名：改名，并同步指令正文中的产品称呼
-    legacy.setName(canonicalName);
-    if (StrUtil.isNotBlank(legacy.getSystemInstructions())
-        && legacy.getSystemInstructions().contains("工作台")) {
-      legacy.setSystemInstructions(legacy.getSystemInstructions().replace("工作台", "成文坊"));
-    }
-    if (StrUtil.isNotBlank(legacy.getTaskInstructions())
-        && legacy.getTaskInstructions().contains("工作台")) {
-      legacy.setTaskInstructions(legacy.getTaskInstructions().replace("工作台", "成文坊"));
-    }
-    if (StrUtil.isNotBlank(legacy.getDescription()) && legacy.getDescription().contains("工作台")) {
-      legacy.setDescription(legacy.getDescription().replace("工作台", "成文坊"));
-    }
-    legacy.setUpdatedAt(now);
-    promptPackMapper.updateById(legacy);
-    log.info("已将 提示词包 旧名「{}」改为「{}」 id={}", legacyName, canonicalName, legacy.getId());
-    return true;
+    return changed;
   }
 
   /**
-   * 按名称与场景查找未删除提示词包。
+   * 按名称、场景与所属用户查找未删除提示词包。
    *
-   * @param name  名称
-   * @param scene 场景
+   * @param name        名称
+   * @param scene       场景
+   * @param ownerUserId 所属用户
    * @return 实体；无则 null
    */
-  private PromptPackEntity findActiveByNameAndScene(String name, String scene) {
+  private PromptPackEntity findActiveByNameSceneOwner(String name, String scene, String ownerUserId) {
+    if (StrUtil.isBlank(ownerUserId)) {
+      return null;
+    }
     return promptPackMapper.selectOne(new LambdaQueryWrapper<PromptPackEntity>()
         .isNull(PromptPackEntity::getDeletedAt)
         .eq(PromptPackEntity::getName, name)
         .eq(PromptPackEntity::getScene, scene)
+        .eq(PromptPackEntity::getOwnerUserId, ownerUserId)
         .last("LIMIT 1"));
   }
 
@@ -288,11 +351,31 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
    */
   @Override
   public List<PromptPackWorkflowNodeView> listWorkflowNodes() {
-    // 读启用中的绑定，作为节点目录来源
-    List<PromptPackNodeBindingEntity> bindings = bindingMapper.selectList(new LambdaQueryWrapper<PromptPackNodeBindingEntity>()
-        .eq(PromptPackNodeBindingEntity::getEnabled, true)
-        .orderByAsc(PromptPackNodeBindingEntity::getWorkflowType)
-        .orderByAsc(PromptPackNodeBindingEntity::getNodeKey));
+    List<PromptPackWorkflowNodeView> defaults = List.of(
+        viewMapper.workflowNodeView("course_content_generation", "outline"),
+        viewMapper.workflowNodeView("course_content_generation", "draft"),
+        viewMapper.workflowNodeView("course_content_generation", "wechat"),
+        viewMapper.workflowNodeView(HotNewsWorkflowKeys.SCENE, "draft"));
+    String ownerId = ownerScope.currentOwnerUserId().orElse(null);
+    if (StrUtil.isBlank(ownerId)) {
+      return defaults;
+    }
+    // 仅本人提示词包上的启用绑定，避免跨用户节点目录泄露
+    List<PromptPackEntity> ownedPacks = promptPackMapper.selectList(
+        new LambdaQueryWrapper<PromptPackEntity>()
+            .isNull(PromptPackEntity::getDeletedAt)
+            .eq(PromptPackEntity::getOwnerUserId, ownerId)
+            .select(PromptPackEntity::getId));
+    if (ObjectUtil.isEmpty(ownedPacks)) {
+      return defaults;
+    }
+    List<String> packIds = ownedPacks.stream().map(PromptPackEntity::getId).toList();
+    List<PromptPackNodeBindingEntity> bindings = bindingMapper.selectList(
+        new LambdaQueryWrapper<PromptPackNodeBindingEntity>()
+            .eq(PromptPackNodeBindingEntity::getEnabled, true)
+            .in(PromptPackNodeBindingEntity::getPromptPackId, packIds)
+            .orderByAsc(PromptPackNodeBindingEntity::getWorkflowType)
+            .orderByAsc(PromptPackNodeBindingEntity::getNodeKey));
     // LinkedHashSet 保序去重：同一 workflowType::nodeKey 只出一次
     Set<String> seen = new LinkedHashSet<>();
     List<PromptPackWorkflowNodeView> out = new ArrayList<>();
@@ -303,14 +386,7 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
       }
       out.add(viewMapper.workflowNodeView(binding.getWorkflowType(), binding.getNodeKey()));
     }
-    // 库中尚无绑定时，给出课程/热点场景的默认节点，便于前端先选
-    if (out.isEmpty()) {
-      out.add(viewMapper.workflowNodeView("course_content_generation", "outline"));
-      out.add(viewMapper.workflowNodeView("course_content_generation", "draft"));
-      out.add(viewMapper.workflowNodeView("course_content_generation", "wechat"));
-      out.add(viewMapper.workflowNodeView(HotNewsWorkflowKeys.SCENE, "draft"));
-    }
-    return out;
+    return out.isEmpty() ? defaults : out;
   }
 
   /**
@@ -393,18 +469,12 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
   }
 
   /**
-   * 提示词包是否对当前用户可读：管理员 / locked 共享 / 本人。
+   * 提示词包是否对当前用户可读：仅本人。
    *
    * @param promptPack 提示词包实体
    * @return 可读则 true
    */
   private boolean canReadPromptPack(PromptPackEntity promptPack) {
-    if (ownerScope.currentUserIsAdmin()) {
-      return true;
-    }
-    if (Boolean.TRUE.equals(promptPack.getLocked())) {
-      return ownerScope.currentOwnerUserId().isPresent();
-    }
     String me = ownerScope.currentOwnerUserId().orElse(null);
     return StrUtil.isNotBlank(me) && me.equals(promptPack.getOwnerUserId());
   }
@@ -529,12 +599,15 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
     if (promptPackId == null || promptPackId.isBlank()) {
       return List.of();
     }
-    List<WorkflowDefinitionEntity> workflows = workflowDefinitionMapper.selectList(
+    LambdaQueryWrapper<WorkflowDefinitionEntity> workflowQuery =
         new LambdaQueryWrapper<WorkflowDefinitionEntity>()
             .eq(WorkflowDefinitionEntity::getStatus, "active")
             .isNotNull(WorkflowDefinitionEntity::getPublishedVersionId)
             .ne(WorkflowDefinitionEntity::getPublishedVersionId, "")
-            .orderByAsc(WorkflowDefinitionEntity::getName));
+            .orderByAsc(WorkflowDefinitionEntity::getName);
+    OwnerScopeQueryHelper.applyOwnerEquals(
+        workflowQuery, ownerScope, WorkflowDefinitionEntity::getOwnerUserId);
+    List<WorkflowDefinitionEntity> workflows = workflowDefinitionMapper.selectList(workflowQuery);
     Map<String, WorkflowDefinitionEntity> byPublishedVersion = new HashMap<>();
     for (WorkflowDefinitionEntity workflow : workflows) {
       if (workflow.getWorkflowKey() != null && workflow.getWorkflowKey().startsWith("custom-")) {
@@ -624,5 +697,16 @@ public class PromptPackFacadeImpl implements PromptPackFacade {
     }
     ownerScope.assertCanAccess(entity.getOwnerUserId());
     return entity;
+  }
+
+  /**
+   * 系统锁定提示词包禁止改删。
+   *
+   * @param entity 提示词包实体
+   */
+  private void assertPromptPackMutable(PromptPackEntity entity) {
+    if (Boolean.TRUE.equals(entity.getLocked())) {
+      throw new BusinessException(ErrorCodes.FORBIDDEN, "系统提示词包不可修改", 403);
+    }
   }
 }
