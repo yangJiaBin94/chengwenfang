@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.chengwenfang.common.BusinessException;
+import com.chengwenfang.content.facade.constant.HotNewsScoringRubricKeys;
 import com.chengwenfang.content.facade.constant.HotNewsThemeSeedChannelKeys;
 import com.chengwenfang.content.facade.dto.view.ScoringRubricDimensionView;
 import com.chengwenfang.content.facade.dto.view.ScoringRubricView;
@@ -118,7 +119,11 @@ class HotNewsThemeBriefingSupportTest {
     assertTrue(Boolean.TRUE.equals(intent.get("confirmed")));
     ScoringRubricView fromDefaults = ScoringRubricSupport.readFrom(defaults);
     assertTrue(fromDefaults != null && fromDefaults.getDimensions() != null);
-    assertEquals(3, fromDefaults.getDimensions().size());
+    // buildDefaults 会 ensureAudienceHook：原 3 维 + 打开欲固定维
+    assertEquals(4, fromDefaults.getDimensions().size());
+    assertEquals(
+        HotNewsScoringRubricKeys.AUDIENCE_HOOK,
+        fromDefaults.getDimensions().get(0).getKey());
   }
 
   @Test
