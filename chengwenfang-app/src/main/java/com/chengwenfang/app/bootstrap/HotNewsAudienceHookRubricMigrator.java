@@ -50,7 +50,7 @@ public class HotNewsAudienceHookRubricMigrator implements ApplicationRunner {
     Set<String> ownerIds = new LinkedHashSet<>();
     try {
       List<String> rows = jdbc.query(
-          "SELECT DISTINCT owner_user_id FROM content_themes "
+          "SELECT DISTINCT owner_user_id FROM themes "
               + "WHERE mode_code=? AND owner_user_id IS NOT NULL AND owner_user_id<>''",
           (rs, rowNum) -> rs.getString(1),
           ContentModeIds.HOT_NEWS_CODE);

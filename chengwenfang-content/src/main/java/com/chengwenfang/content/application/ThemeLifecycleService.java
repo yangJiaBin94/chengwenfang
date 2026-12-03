@@ -81,7 +81,7 @@ public class ThemeLifecycleService {
   private final OwnerScope ownerScope;
 
   /**
-   * 列出模式（DB）；课程体系主题来自 content_themes。
+   * 列出模式（DB）；课程体系主题来自 themes 表。
    *
    * @return 模式列表
    */
