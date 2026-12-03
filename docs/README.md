@@ -24,6 +24,7 @@
 | [知识库RAG成熟体系摘要.md](./知识库RAG成熟体系摘要.md) | RAG 双平面与分层检索摘要 |
 | [信源沉淀池.md](./信源沉淀池.md) | 热点跨主题渠道池：标签、种子 JSON |
 | [用户鉴权体系设计.md](./用户鉴权体系设计.md) | 单实例多用户鉴权（始终开启；Sa-Token + RBAC + owner_user_id；非 SaaS；U0–U4 已落地） |
+| [课程讲解视频生成方案.md](./课程讲解视频生成方案.md) | 课程定稿 → 可配置 AI/TTS → HyperFrames Docker 渲染（设计稿，分支 `feature/course-lesson-video`） |
 | [代码结构与注释规范.md](./代码结构与注释规范.md) | COLA 分层、模块边界、注释与编码约定 |
 | [类命名词典.md](./类命名词典.md) | Java 类后缀与 Facade 命名 |
 | [../contracts/api-sse-contract.md](../contracts/api-sse-contract.md) | API / SSE 契约 |
