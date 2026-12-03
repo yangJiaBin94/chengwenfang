@@ -4,7 +4,9 @@ import cn.hutool.core.util.StrUtil;
 import com.chengwenfang.common.IllustrationPromptFormat;
 import com.chengwenfang.mode.hotnews.facade.constant.HotNewsEvidenceKeys;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.AllArgsConstructor;
@@ -27,6 +29,9 @@ public final class HotNewsMarkdownUtil {
 
   /** 封面占位。 */
   public static final String COVER_TOKEN = "[[HOT_NEWS_COVER]]";
+
+  /** 正文二级标题；插图按二级标题切分小节。允许 `##标题` 与 `## 标题` 两种写法，不跨行、不匹配三级标题。 */
+  private static final Pattern SECTION_HEADING = Pattern.compile("(?m)^##[ \\t]*[^#\\n][^\\n]*$");
 
   /** 微信 digest 最大字数（与发布器 DIGEST_MAX_CHARS 对齐）。 */
   public static final int WECHAT_DIGEST_MAX_CHARS = 120;
@@ -373,8 +378,103 @@ public final class HotNewsMarkdownUtil {
       draft = draft.strip() + "\n\n" + String.join("\n\n", blocks) + "\n";
     }
 
+    // 插图集中在同一小节（如文末结语之后）时，按小节分散回插，避免图文脱节
+    draft = spreadInlinePromptsAcrossSections(draft);
     // 超出档位则裁掉多余内文提示词，封面保留
     return limitInlinePrompts(draft, safeInline);
+  }
+
+  /**
+   * 若正文插图存在堆叠（同一小节 ≥2 张）或落在结语小节（最后一节，常见于文末），按小节数均匀分散回插到各小节末尾。
+   * <p>封面不参与；插图已分散且不在结语处、或正文小节不足 2 个时原样返回。
+   *
+   * @param content 原稿
+   * @return 分散插图后的原稿
+   */
+  public static String spreadInlinePromptsAcrossSections(String content) {
+    String text = StrUtil.nullToEmpty(content);
+    List<PromptHit> inlineHits = findInlinePrompts(text);
+    List<Integer> headingStarts = sectionHeadingStarts(text);
+    if (inlineHits.isEmpty() || headingStarts.size() < 2) {
+      return text;
+    }
+    // 统计每个小节内的正文插图数：同一小节 ≥2 张（堆叠），或结语小节含插图（文末堆放），才需要重排
+    Map<Integer, Integer> inlineCountBySection = new HashMap<>();
+    for (PromptHit hit : inlineHits) {
+      inlineCountBySection.merge(sectionIndexOf(headingStarts, hit.start()), 1, Integer::sum);
+    }
+    boolean stackedInOneSection =
+        inlineCountBySection.values().stream().anyMatch(sectionCount -> sectionCount >= 2);
+    boolean atConclusion = inlineCountBySection.containsKey(headingStarts.size() - 1);
+    // 插图已分散且不在结语处时保持模型原排版
+    if (!stackedInOneSection && !atConclusion) {
+      return text;
+    }
+    // 先从原文倒序摘下插图块（保证前面的下标仍有效），再按小节重新插入
+    StringBuilder stripped = new StringBuilder(text);
+    List<String> blocks = new ArrayList<>();
+    for (int index = inlineHits.size() - 1; index >= 0; index--) {
+      PromptHit hit = inlineHits.get(index);
+      blocks.add(0, text.substring(hit.start(), hit.end()).strip());
+      stripped.delete(hit.start(), hit.end());
+    }
+    String remaining = stripped.toString();
+    List<Integer> remainingHeadings = sectionHeadingStarts(remaining);
+    int sectionCount = remainingHeadings.size();
+    List<List<String>> blocksBySection = new ArrayList<>();
+    for (int index = 0; index < sectionCount; index++) {
+      blocksBySection.add(new ArrayList<>());
+    }
+    // 第 k 个插图落在 (k+1)/(n+1) 比例对应的小节末尾，首尾小节留给开头与结语
+    int blockCount = blocks.size();
+    for (int blockIndex = 0; blockIndex < blockCount; blockIndex++) {
+      int target = Math.min(sectionCount - 1, (blockIndex + 1) * sectionCount / (blockCount + 1));
+      blocksBySection.get(target).add(blocks.get(blockIndex));
+    }
+    StringBuilder rebuilt = new StringBuilder(remaining.substring(0, remainingHeadings.get(0)));
+    for (int index = 0; index < sectionCount; index++) {
+      int from = remainingHeadings.get(index);
+      int to = index + 1 < sectionCount ? remainingHeadings.get(index + 1) : remaining.length();
+      rebuilt.append(remaining.substring(from, to).stripTrailing());
+      for (String block : blocksBySection.get(index)) {
+        rebuilt.append("\n\n").append(block);
+      }
+      rebuilt.append("\n\n");
+    }
+    return rebuilt.toString().replaceAll("\n{3,}", "\n\n").strip() + "\n";
+  }
+
+  /**
+   * 正文二级标题在文中的起始下标列表（按出现顺序）。
+   *
+   * @param content Markdown
+   * @return 下标列表；无标题则为空
+   */
+  private static List<Integer> sectionHeadingStarts(String content) {
+    List<Integer> starts = new ArrayList<>();
+    Matcher matcher = SECTION_HEADING.matcher(StrUtil.nullToEmpty(content));
+    while (matcher.find()) {
+      starts.add(matcher.start());
+    }
+    return starts;
+  }
+
+  /**
+   * 某位置所属小节的序号（从 0 起）；位于第一个二级标题之前返回 -1。
+   *
+   * @param headingStarts 二级标题起始下标
+   * @param position      文中位置
+   * @return 小节序号
+   */
+  private static int sectionIndexOf(List<Integer> headingStarts, int position) {
+    int found = -1;
+    for (int index = 0; index < headingStarts.size(); index++) {
+      if (headingStarts.get(index) > position) {
+        break;
+      }
+      found = index;
+    }
+    return found;
   }
 
   /**

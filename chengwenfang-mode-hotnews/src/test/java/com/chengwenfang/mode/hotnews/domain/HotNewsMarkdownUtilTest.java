@@ -65,6 +65,219 @@ class HotNewsMarkdownUtilTest {
   }
 
   @Test
+  void spreadMovesInlinePromptsClusteredAtEndIntoDifferentSections() {
+    // 回归：模型把三张正文插图全部放在结语之后，应按小节分散回插
+    String draft = """
+        开头段落。
+
+        ## 第一节
+        内容一。
+
+        ## 第二节
+        内容二。
+
+        ## 第三节
+        内容三。
+
+        ## 第四节
+        内容四。
+
+        ## 第五节
+        内容五。
+
+        这一次，三处都还没出现。
+
+        **插图位置：插图 1｜甲**
+
+        ```text
+        图一
+        ```
+
+        **插图位置：插图 2｜乙**
+
+        ```text
+        图二
+        ```
+
+        **插图位置：插图 3｜丙**
+
+        ```text
+        图三
+        ```
+        """;
+    String spread = HotNewsMarkdownUtil.spreadInlinePromptsAcrossSections(draft);
+    assertThat(HotNewsMarkdownUtil.findInlinePrompts(spread)).hasSize(3);
+    assertThat(spread.indexOf("插图 1")).isGreaterThan(spread.indexOf("## 第二节"));
+    assertThat(spread.indexOf("插图 1")).isLessThan(spread.indexOf("## 第三节"));
+    assertThat(spread.indexOf("插图 2")).isGreaterThan(spread.indexOf("## 第三节"));
+    assertThat(spread.indexOf("插图 2")).isLessThan(spread.indexOf("## 第四节"));
+    assertThat(spread.indexOf("插图 3")).isGreaterThan(spread.indexOf("## 第四节"));
+    assertThat(spread.indexOf("插图 3")).isLessThan(spread.indexOf("## 第五节"));
+  }
+
+  @Test
+  void spreadLeavesAlreadyDistributedInlinePromptsUnchanged() {
+    String draft = """
+        开头。
+
+        ## 第一节
+
+        **插图位置：插图 1｜甲**
+
+        ```text
+        图一
+        ```
+
+        ## 第二节
+
+        **插图位置：插图 2｜乙**
+
+        ```text
+        图二
+        ```
+
+        ## 第三节
+        内容三。
+        """;
+    assertThat(HotNewsMarkdownUtil.spreadInlinePromptsAcrossSections(draft)).isEqualTo(draft);
+  }
+
+  @Test
+  void spreadMovesSingleInlinePromptOutOfConclusionSection() {
+    // 回归：仅 1 张正文插图且落在结语小节，应移到中间小节
+    String draft = """
+        开头段落。
+
+        ## 第一节
+        内容一。
+
+        ## 第二节
+        内容二。
+
+        ## 第三节
+        内容三。
+
+        ## 第四节
+        内容四。
+
+        ## 第五节
+        内容五。
+
+        **插图位置：插图 1｜甲**
+
+        ```text
+        图一
+        ```
+        """;
+    String spread = HotNewsMarkdownUtil.spreadInlinePromptsAcrossSections(draft);
+    assertThat(HotNewsMarkdownUtil.findInlinePrompts(spread)).hasSize(1);
+    // 5 个小节、1 张图：落在第三节末尾，不再位于第五节（结语）
+    assertThat(spread.indexOf("插图 1")).isGreaterThan(spread.indexOf("## 第三节"));
+    assertThat(spread.indexOf("插图 1")).isLessThan(spread.indexOf("## 第四节"));
+  }
+
+  @Test
+  void spreadRedistributesWhenOneSectionStacksTwoInlinePrompts() {
+    // 回归：2 张堆在第二节、1 张在结语，即使不是“全部同节”也应整体重排
+    String draft = """
+        开头段落。
+
+        ## 第一节
+        内容一。
+
+        ## 第二节
+        内容二。
+
+        **插图位置：插图 1｜甲**
+
+        ```text
+        图一
+        ```
+
+        **插图位置：插图 2｜乙**
+
+        ```text
+        图二
+        ```
+
+        ## 第三节
+        内容三。
+
+        ## 第四节
+        内容四。
+
+        ## 第五节
+        内容五。
+
+        **插图位置：插图 3｜丙**
+
+        ```text
+        图三
+        ```
+        """;
+    String spread = HotNewsMarkdownUtil.spreadInlinePromptsAcrossSections(draft);
+    assertThat(HotNewsMarkdownUtil.findInlinePrompts(spread)).hasSize(3);
+    // 5 个小节、3 张图：分别落在第二、三、四节末尾
+    assertThat(spread.indexOf("插图 1")).isGreaterThan(spread.indexOf("## 第二节"));
+    assertThat(spread.indexOf("插图 1")).isLessThan(spread.indexOf("## 第三节"));
+    assertThat(spread.indexOf("插图 2")).isGreaterThan(spread.indexOf("## 第三节"));
+    assertThat(spread.indexOf("插图 2")).isLessThan(spread.indexOf("## 第四节"));
+    assertThat(spread.indexOf("插图 3")).isGreaterThan(spread.indexOf("## 第四节"));
+    assertThat(spread.indexOf("插图 3")).isLessThan(spread.indexOf("## 第五节"));
+  }
+
+  @Test
+  void spreadRecognizesHeadingWithoutSpaceAfterHashes() {
+    // 回归：模型输出 `##标题`（无空格）时也应识别为小节，否则重排不生效
+    String draft = """
+        开头段落。
+
+        ##第一节
+        内容一。
+
+        ##第二节
+        内容二。
+
+        ##第三节
+        内容三。
+
+        **插图位置：插图 1｜甲**
+
+        ```text
+        图一
+        ```
+
+        **插图位置：插图 2｜乙**
+
+        ```text
+        图二
+        ```
+        """;
+    String spread = HotNewsMarkdownUtil.spreadInlinePromptsAcrossSections(draft);
+    assertThat(HotNewsMarkdownUtil.findInlinePrompts(spread)).hasSize(2);
+    // 3 个小节、2 张图：第 1 张落在第二节末尾，第 2 张落在最后一节（第三节）末尾
+    assertThat(spread.indexOf("插图 1")).isGreaterThan(spread.indexOf("##第二节"));
+    assertThat(spread.indexOf("插图 1")).isLessThan(spread.indexOf("##第三节"));
+    assertThat(spread.indexOf("插图 2")).isGreaterThan(spread.indexOf("##第三节"));
+  }
+
+  @Test
+  void ensureImagePromptsFallbackBlocksAreNotPiledAtEnd() {
+    // 回归：兜底补出的插图块应分散到各小节，而不是全部追加在文末
+    String ensured = HotNewsMarkdownUtil.ensureImagePrompts(
+        "正文开头。\n\n## 第一节\n内容一。\n\n## 第二节\n内容二。",
+        2,
+        "测试标题",
+        "科技扁平",
+        "冲突感封面",
+        HotNewsMarkdownUtil.defaultImagePromptRequirements());
+    assertThat(HotNewsMarkdownUtil.findInlinePrompts(ensured)).hasSize(2);
+    assertThat(ensured.indexOf("插图 1")).isGreaterThan(ensured.indexOf("## 第一节"));
+    assertThat(ensured.indexOf("插图 1")).isLessThan(ensured.indexOf("## 第二节"));
+    assertThat(ensured.indexOf("插图 2")).isGreaterThan(ensured.indexOf("## 第二节"));
+  }
+
+  @Test
   void ensureImagePromptsAddsCoverAndInlineBlocks() {
     String ensured = HotNewsMarkdownUtil.ensureImagePrompts(
         "只有一段正文。",
