@@ -30,6 +30,12 @@ spring:
     property-naming-strategy: LOWER_CAMEL_CASE
     serialization:
       write-dates-as-timestamps: false
+  # Spring Boot 自带的 Neo4j 驱动（actuator 健康检查用）与业务图库共用 chengwenfang.neo4j，避免无认证连接
+  neo4j:
+    uri: ${chengwenfang.neo4j.uri}
+    authentication:
+      username: ${chengwenfang.neo4j.username}
+      password: ${chengwenfang.neo4j.password}
 
 mybatis-plus:
   configuration:
@@ -213,6 +219,10 @@ springdoc:
     operations-sorter: alpha
 
 management:
+  health:
+    # Neo4j 只在 Graph 开关打开时才是必需依赖；关闭时不参与整体健康判定（容器可能未启动）
+    neo4j:
+      enabled: ${chengwenfang.knowledge.graph.enabled}
   endpoints:
     web:
       exposure:

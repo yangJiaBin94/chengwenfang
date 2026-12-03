@@ -41,8 +41,9 @@ public class KnowledgeDependencyHealthConfig {
   @Bean
   public HealthIndicator knowledgeGraphHealthIndicator(KnowledgeGraphStore graphStore) {
     return () -> {
-      if (graphStore == null) {
-        return Health.unknown().withDetail("store", "graph").build();
+      // 未启用 Graph（或注入的是空实现）时不是故障，只表示功能关闭，不应拉低整体健康状态
+      if (graphStore == null || !graphStore.enabled()) {
+        return Health.unknown().withDetail("store", "graph").withDetail("enabled", false).build();
       }
       if (graphStore.available()) {
         return Health.up().withDetail("store", "graph").build();
