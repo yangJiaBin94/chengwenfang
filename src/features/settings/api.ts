@@ -1,4 +1,10 @@
-﻿import type { AiProviderConfig, AiScene, AiSettings, AiSettingsKind } from "./model";
+﻿import {
+  defaultAiSettings,
+  type AiProviderConfig,
+  type AiScene,
+  type AiSettings,
+  type AiSettingsKind,
+} from "./model";
 import { apiFetch, unwrapApiResult } from "../../shared/api/http";
 
 /** 排版主题 CRUD（设置页使用；实现仍在课程内容 API）。 */
@@ -68,17 +74,23 @@ function toBackendProtocol(
   return "openai_chat";
 }
 
-function defaultName(kind: AiSettingsKind): string {
-  if (kind === "image") return "图片 AI";
-  if (kind === "embedding") return "向量嵌入";
-  return "多模态 AI";
+/** 历史上数据库初始化写入的 OpenAI 占位地址，未配置密钥时视为未配置。 */
+const LEGACY_UNCONFIGURED_BASE_URL = "https://api.openai.com/v1";
+
+function isUnconfiguredProvider(raw: BackendProvider | undefined): boolean {
+  if (!raw) return true;
+  if (raw.apiKeyConfigured) return false;
+  const baseUrl = (raw.baseUrl || "").trim();
+  return !baseUrl || baseUrl === LEGACY_UNCONFIGURED_BASE_URL;
 }
 
 function mapProvider(raw: BackendProvider | undefined, kind: AiSettingsKind): AiProviderConfig {
+  const defaults = defaultAiSettings[kind];
+  const unconfigured = isUnconfiguredProvider(raw);
   return {
-    name: raw?.name || defaultName(kind),
-    model: raw?.model || "",
-    baseUrl: raw?.baseUrl || "",
+    name: unconfigured ? defaults.name : (raw?.name || defaults.name),
+    model: unconfigured ? defaults.model : (raw?.model || ""),
+    baseUrl: unconfigured ? defaults.baseUrl : (raw?.baseUrl || ""),
     apiKey: "",
     apiKeyConfigured: !!raw?.apiKeyConfigured,
     protocol: toFeProtocol(raw?.protocol, kind),

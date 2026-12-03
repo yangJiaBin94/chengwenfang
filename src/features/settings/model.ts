@@ -55,11 +55,11 @@ export type AiScene =
   | "course-image"
   | "wechat-cover";
 
-/** Safe browser defaults used before the persisted settings request completes. */
+/** Safe browser defaults (also used when a provider is unconfigured on the backend). */
 export const defaultAiSettings: AiSettings = {
-  image: { name: "图片 AI", model: "", baseUrl: "", apiKey: "", apiKeyConfigured: false, protocol: "openai-images", timeoutSeconds: 180, maxRetries: 2, imageQuality: "medium", enabled: true },
-  vision: { name: "多模态 AI", model: "", baseUrl: "", apiKey: "", apiKeyConfigured: false, protocol: "openai-chat", timeoutSeconds: 180, maxRetries: 2, temperature: 0.2, enabled: true },
-  embedding: { name: "向量嵌入", model: "", baseUrl: "", apiKey: "", apiKeyConfigured: false, protocol: "openai-embeddings", timeoutSeconds: 60, maxRetries: 2, enabled: true },
+  image: { name: "AIHub", model: "gpt-image-2", baseUrl: "https://aihub.dog", apiKey: "", apiKeyConfigured: false, protocol: "openai-images", timeoutSeconds: 180, maxRetries: 2, imageQuality: "medium", enabled: true },
+  vision: { name: "DeepSeek", model: "deepseek-flash", baseUrl: "https://api.deepseek.com", apiKey: "", apiKeyConfigured: false, protocol: "openai-chat", timeoutSeconds: 180, maxRetries: 2, temperature: 0.2, enabled: true },
+  embedding: { name: "智谱", model: "embedding-3", baseUrl: "https://open.bigmodel.cn/api/paas/v4", apiKey: "", apiKeyConfigured: false, protocol: "openai-embeddings", timeoutSeconds: 60, maxRetries: 2, enabled: true },
 };
 
 /** Selectable upstream protocols for vision completion requests. */
