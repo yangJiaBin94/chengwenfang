@@ -6,7 +6,8 @@
 -- 已填写密钥或已改过地址的行保持不变，避免覆盖用户自己的配置。
 
 UPDATE `ai_provider_configs`
-SET `model` = 'deepseek-flash',
+SET `name` = 'DeepSeek',
+    `model` = 'deepseek-flash',
     `base_url` = 'https://api.deepseek.com',
     `updated_at` = CURRENT_TIMESTAMP(3)
 WHERE `kind` = 'vision'
@@ -14,14 +15,16 @@ WHERE `kind` = 'vision'
   AND `base_url` = 'https://api.openai.com/v1';
 
 UPDATE `ai_provider_configs`
-SET `base_url` = 'https://aihub.dog',
+SET `name` = 'AIHub',
+    `base_url` = 'https://aihub.dog',
     `updated_at` = CURRENT_TIMESTAMP(3)
 WHERE `kind` = 'image'
   AND (`api_key_ciphertext` IS NULL OR TRIM(`api_key_ciphertext`) = '')
   AND `base_url` = 'https://api.openai.com/v1';
 
 UPDATE `ai_provider_configs`
-SET `model` = 'embedding-3',
+SET `name` = '智谱',
+    `model` = 'embedding-3',
     `base_url` = 'https://open.bigmodel.cn/api/paas/v4',
     `updated_at` = CURRENT_TIMESTAMP(3)
 WHERE `kind` = 'embedding'
