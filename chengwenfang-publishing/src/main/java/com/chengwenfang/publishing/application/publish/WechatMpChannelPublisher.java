@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -61,6 +62,10 @@ public class WechatMpChannelPublisher implements ChannelPublisher {
       Pattern.compile("(?m)^\\s*>?\\s*摘要\\s*[:：]\\s*(.+?)\\s*$");
   /** access_token 提前刷新秒数。 */
   private static final long TOKEN_SKEW_SECONDS = 200L;
+  /** 摘要段落的外层容器：摘要删除后若容器已无文字与媒体，连同容器一起移除，避免留下空框。 */
+  private static final Set<String> SUMMARY_WRAPPER_TAGS = Set.of("blockquote", "section", "div");
+  /** 视为有实际内容的媒体元素选择器。 */
+  private static final String MEDIA_SELECTOR = "img, video, audio, iframe, svg, embed";
 
   /** 渠道账号 Mapper。 */
   private final WechatMpSettingsMapper settingsMapper;
@@ -505,12 +510,33 @@ public class WechatMpChannelPublisher implements ChannelPublisher {
     if (document == null) {
       return;
     }
-    for (Element element : new ArrayList<>(document.body().select("p, li"))) {
+    Element body = document.body();
+    for (Element element : new ArrayList<>(body.select("p, li"))) {
       String text = StrUtil.nullToEmpty(element.text()).trim();
       if (text.startsWith("摘要：") || text.startsWith("摘要:")) {
+        Element ancestor = element.parent();
         element.remove();
+        // 摘要独占的引用块/容器删除后只剩空框，逐层向上移除已空的包裹元素（不删 body）
+        while (ancestor != null
+            && ancestor != body
+            && SUMMARY_WRAPPER_TAGS.contains(ancestor.tagName())
+            && isBlankBlock(ancestor)) {
+          Element next = ancestor.parent();
+          ancestor.remove();
+          ancestor = next;
+        }
       }
     }
+  }
+
+  /**
+   * 元素既无可见文字也不含媒体（图片、视频等），即视为空块。
+   *
+   * @param element 待检查元素
+   * @return true 表示空块
+   */
+  private static boolean isBlankBlock(Element element) {
+    return StrUtil.isBlank(element.text()) && element.select(MEDIA_SELECTOR).isEmpty();
   }
 
   /**

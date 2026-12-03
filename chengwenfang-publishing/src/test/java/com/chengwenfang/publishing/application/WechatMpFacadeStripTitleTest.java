@@ -80,4 +80,45 @@ class WechatMpFacadeStripTitleTest {
     assertThat(document.text()).contains("本课覆盖：拆解RAG主链路").contains("正文段落");
     assertThat(document.text()).doesNotContain("摘要：").doesNotContain("本课围绕RAG三大阶段");
   }
+
+  @Test
+  void stripSummaryFromBody_removesBlockquoteWhenSummaryIsItsOnlyContent() {
+    // 回归：摘要独占引用块时，整块移除，不留空框
+    Document document =
+        Jsoup.parseBodyFragment(
+            """
+            <blockquote><p>摘要：一句话摘要</p></blockquote>
+            <p>正文段落</p>
+            """);
+    WechatMpChannelPublisher.stripSummaryFromBody(document);
+    assertThat(document.select("blockquote")).isEmpty();
+    assertThat(document.text()).contains("正文段落").doesNotContain("摘要");
+  }
+
+  @Test
+  void stripSummaryFromBody_removesEmptyWrapperAroundSummaryBlockquote() {
+    // 回归：主题样式把引用块包在 section 里时，外层空 section 一并移除
+    Document document =
+        Jsoup.parseBodyFragment(
+            """
+            <section><blockquote><p>摘要：一句话摘要</p></blockquote></section>
+            <p>正文段落</p>
+            """);
+    WechatMpChannelPublisher.stripSummaryFromBody(document);
+    assertThat(document.select("section")).isEmpty();
+    assertThat(document.text()).contains("正文段落");
+  }
+
+  @Test
+  void stripSummaryFromBody_keepsBlockquoteThatStillHasImage() {
+    // 引用块里还有图片时不算空块，只删摘要段落
+    Document document =
+        Jsoup.parseBodyFragment(
+            """
+            <blockquote><p>摘要：一句话摘要</p><img src="cover.png"></blockquote>
+            """);
+    WechatMpChannelPublisher.stripSummaryFromBody(document);
+    assertThat(document.select("blockquote img")).hasSize(1);
+    assertThat(document.text()).doesNotContain("摘要");
+  }
 }
