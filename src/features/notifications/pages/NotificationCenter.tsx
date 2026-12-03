@@ -267,6 +267,16 @@ export function NotificationCenter({
   async function activate(item: NotificationData) {
     if (item.status === "unread") await mark(item, true);
     setOpen(false);
+    await navigateToNotification(item);
+  }
+
+  /**
+   * 按通知的任务类型跳转到对应页面。列表「查看结果/查看原因」与详情弹窗「进入执行详情」共用，
+   * 避免两处分叉导致同一条通知跳到不同页面。
+   *
+   * @param item 通知条目
+   */
+  async function navigateToNotification(item: NotificationData) {
     const jobType = resolveJobType(item.metadata);
     const topicId =
       item.metadata?.topicId != null ? String(item.metadata.topicId).trim() : "";
@@ -678,35 +688,10 @@ export function NotificationCenter({
               <button
                 className="secondary"
                 onClick={() => {
+                  const target = detail;
                   setDetail(null);
-                  if (isHotNewsArticleNotification(detail)) {
-                    const articleId = resolveHotNewsArticleId(detail);
-                    if (articleId) {
-                      void resolveHotNewsDocumentId(detail).then((documentId) => {
-                        onNavigate(
-                          withDocumentIdQuery(
-                            `/modes/hot-news/articles/${encodeURIComponent(articleId)}/execution${
-                              detail.jobId
-                                ? `?job=${encodeURIComponent(detail.jobId)}`
-                                : ""
-                            }`,
-                            documentId,
-                          ),
-                        );
-                      });
-                      return;
-                    }
-                  }
-                  const detailJobType = resolveJobType(detail.metadata);
-                  if (isKnowledgeIndexJob(detailJobType)) {
-                    onNavigate("/knowledge");
-                    return;
-                  }
-                  if (detail.jobId) {
-                    onNavigate(
-                      `/executions?job=${encodeURIComponent(detail.jobId)}${detail.courseId ? `&course=${encodeURIComponent(detail.courseId)}` : ""}`,
-                    );
-                  }
+                  setOpen(false);
+                  void navigateToNotification(target);
                 }}
               >
                 {isKnowledgeIndexJob(resolveJobType(detail.metadata))
